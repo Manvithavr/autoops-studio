@@ -1,0 +1,154 @@
+import { Fragment, useEffect, useState } from "react";
+import { apiRequest, formatDate, shortValue } from "../api.js";
+import StatusBadge from "../components/StatusBadge.jsx";
+
+function DeadLettersPage({ onOpenRun }) {
+  const [items, setItems] = useState([]);
+  const [resolvedFilter, setResolvedFilter] = useState("false");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [expandedId, setExpandedId] = useState(null);
+
+  async function loadDeadLetters(filter = resolvedFilter) {
+    setLoading(true);
+    setError(null);
+    try {
+      const qs = new URLSearchParams({ limit: "100" });
+      if (filter === "true" || filter === "false") {
+        qs.set("resolved", filter);
+      }
+      const data = await apiRequest(`/dead-letters?${qs.toString()}`);
+      setItems(data || []);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadDeadLetters(resolvedFilter);
+  }, [resolvedFilter]);
+
+  return (
+    <div>
+      <div className="page-header">
+        <div>
+          <h1>Dead Letters</h1>
+          <p className="page-subtitle">
+            Failed jobs that exhausted retries or hit permanent errors.
+          </p>
+        </div>
+        <div className="toolbar">
+          <select
+            value={resolvedFilter}
+            onChange={(e) => setResolvedFilter(e.target.value)}
+            aria-label="Filter dead letters"
+          >
+            <option value="false">Unresolved</option>
+            <option value="true">Resolved</option>
+            <option value="all">All</option>
+          </select>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => loadDeadLetters(resolvedFilter)}
+            disabled={loading}
+          >
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      <section className="card">
+        <h2>Dead Letter Entries ({items.length})</h2>
+        {error && <div className="alert alert-error">{error}</div>}
+        {loading && <p>Loading dead letters...</p>}
+        {!loading && !error && items.length === 0 && (
+          <p className="empty-state">No dead letters found.</p>
+        )}
+        {!loading && items.length > 0 && (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Task</th>
+                  <th>Run ID</th>
+                  <th>Retries</th>
+                  <th>Error</th>
+                  <th>Status</th>
+                  <th>Created</th>
+                  <th>Details</th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((dl) => (
+                  <Fragment key={dl.id}>
+                    <tr>
+                      <td>
+                        <code>{dl.task_name}</code>
+                      </td>
+                      <td>
+                        {dl.run_id ? (
+                          <button
+                            type="button"
+                            className="btn-link"
+                            onClick={() => onOpenRun(dl.run_id)}
+                            title={dl.run_id}
+                          >
+                            <code>{shortValue(dl.run_id, 13)}</code>
+                          </button>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td>{dl.retry_count}</td>
+                      <td className="error-cell">{dl.error_message}</td>
+                      <td>
+                        <StatusBadge
+                          status={dl.resolved ? "resolved" : "unresolved"}
+                        />
+                      </td>
+                      <td>{formatDate(dl.created_at)}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() =>
+                            setExpandedId((cur) => (cur === dl.id ? null : dl.id))
+                          }
+                        >
+                          {expandedId === dl.id ? "Hide" : "Inspect"}
+                        </button>
+                      </td>
+                    </tr>
+                    {expandedId === dl.id && (
+                      <tr>
+                        <td colSpan={7}>
+                          <strong>Payload</strong>
+                          <pre className="json-box">
+                            {JSON.stringify(dl.payload, null, 2)}
+                          </pre>
+                          {dl.traceback && (
+                            <>
+                              <strong style={{ display: "block", marginTop: "0.75rem" }}>
+                                Traceback
+                              </strong>
+                              <pre className="json-box">{dl.traceback}</pre>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+export default DeadLettersPage;
