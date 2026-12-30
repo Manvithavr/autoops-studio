@@ -176,19 +176,26 @@ def _build_event_payload(
     subtotal_raw = sub_section.get("subtotal_price")
     tax_raw = sub_section.get("tax_price")
     items = _normalize_menu_items(fields.get("menu"))
+    total_val = _parse_amount(total_raw)
+    subtotal_val = _parse_amount(subtotal_raw)
+    tax_val = _parse_amount(tax_raw)
 
     return {
         "receipt_id": receipt_id,
         "source": source,
-        "total_price": _parse_amount(total_raw),
+        "total": total_val,
+        "subtotal": subtotal_val,
+        "tax": tax_val,
+        "total_price": total_val,
         "total_price_raw": total_raw,
-        "subtotal_price": _parse_amount(subtotal_raw),
+        "subtotal_price": subtotal_val,
         "subtotal_price_raw": subtotal_raw,
-        "tax_price": _parse_amount(tax_raw),
+        "tax_price": tax_val,
         "tax_price_raw": tax_raw,
         "item_count": len(items),
         "items": items,
         "fields": fields,
+        "fields_json": json.dumps(fields, ensure_ascii=False),
     }
 
 
@@ -318,7 +325,15 @@ def main() -> int:
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
     parser.add_argument("--api-url", default="http://localhost:8000")
     parser.add_argument("--workflow-id", default=None)
-    parser.add_argument("--limit", type=int, default=5)
+    parser.add_argument(
+        "-n",
+        "--limit",
+        "--count",
+        dest="limit",
+        type=int,
+        default=5,
+        help="Number of receipts to read and send (default: 5).",
+    )
     parser.add_argument("--timeout", type=int, default=10)
     parser.add_argument(
         "--dry-run",

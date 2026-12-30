@@ -1,0 +1,62 @@
+{
+  "name": "cord-receipt-processing",
+  "description": "Route CORD receipts above 100000 for manager approval and save all other receipts directly to PostgreSQL.",
+  "version": 1,
+  "is_active": true,
+  "definition": {
+    "rules": [
+      {
+        "name": "needs_approval",
+        "condition": {
+          "field": "total",
+          "op": "gt",
+          "value": 100000
+        }
+      },
+      {
+        "name": "auto_save",
+        "condition": {
+          "not": {
+            "field": "total",
+            "op": "gt",
+            "value": 100000
+          }
+        }
+      }
+    ],
+    "steps": [
+      {
+        "key": "validate_receipt",
+        "type": "task"
+      },
+      {
+        "key": "manager_approval",
+        "type": "approval",
+        "rule": "needs_approval",
+        "config": {
+          "to": "manager@example.com",
+          "subject": "Approve receipt {{receipt_id}} (total {{total}})",
+          "body": "CORD receipt {{receipt_id}} (source: {{source}}) has total={{total}}, subtotal={{subtotal}}, tax={{tax}}, item_count={{item_count}} and requires approval.",
+          "expires_minutes": 60
+        }
+      },
+      {
+        "key": "save_receipt_to_db",
+        "type": "database",
+        "rule": "auto_save",
+        "config": {
+          "query": "INSERT INTO receipts (receipt_id, source, total, subtotal, tax, item_count, raw_fields) VALUES (:receipt_id, :source, :total, :subtotal, :tax, :item_count, CAST(:raw_fields AS jsonb))",
+          "params": {
+            "receipt_id": "{{receipt_id}}",
+            "source": "{{source}}",
+            "total": "{{total}}",
+            "subtotal": "{{subtotal}}",
+            "tax": "{{tax}}",
+            "item_count": "{{item_count}}",
+            "raw_fields": "{{fields_json}}"
+          }
+        }
+      }
+    ]
+  }
+}
