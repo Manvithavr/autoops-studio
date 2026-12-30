@@ -7,6 +7,7 @@ from app.connectors.base import (
 from app.connectors.database import DatabaseConnector
 from app.connectors.google_sheets import GoogleSheetsConnector
 from app.connectors.registry import CONNECTOR_REGISTRY, get_connector, has_connector
+from app.connectors.simulated import SimulatedAPIConnector
 from app.connectors.smtp import SMTPConnector
 
 __all__ = [
@@ -16,6 +17,7 @@ __all__ = [
     "DatabaseConnector",
     "GoogleSheetsConnector",
     "SMTPConnector",
+    "SimulatedAPIConnector",
     "get_connector",
     "has_connector",
     "render_template",

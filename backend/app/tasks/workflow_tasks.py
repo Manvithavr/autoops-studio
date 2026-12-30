@@ -413,7 +413,12 @@ def process_workflow_run(run_id: str, start_index: int = 0) -> dict[str, Any]:
 
             if has_connector(step_type):
                 step_config = raw_step.get("config") or {}
-                output = get_connector(step_type).execute(step_config, current_payload)
+                exec_context = (
+                    {**current_payload, "_attempt": step_run.attempt}
+                    if step_type == "simulated_api"
+                    else current_payload
+                )
+                output = get_connector(step_type).execute(step_config, exec_context)
             else:
                 output = {
                     "step_key": step_key,
