@@ -185,6 +185,7 @@ function App() {
       return (
         <RunsPage
           key={`runs-${authVersion}`}
+          role={role}
           initialRunId={selectedRunId}
           initialStatusFilter={runsStatusFilter}
         />
@@ -200,14 +201,21 @@ function App() {
       );
     }
     if (activePath === "/dead-letters") {
-      return <DeadLettersPage key={`dl-${authVersion}`} onOpenRun={openRun} />;
+      return (
+        <DeadLettersPage
+          key={`dl-${authVersion}`}
+          role={role}
+          onOpenRun={openRun}
+        />
+      );
     }
     if (activePath === "/audit-log") {
-      return <AuditLogPage key={`audit-${authVersion}`} />;
+      return <AuditLogPage key={`audit-${authVersion}`} role={role} />;
     }
     return (
       <DashboardPage
         key={`dash-${authVersion}`}
+        role={role}
         onNavigate={navigate}
         onOpenRun={openRun}
       />

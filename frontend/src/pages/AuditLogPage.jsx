@@ -3,10 +3,10 @@ import { apiRequest, formatDate, shortValue } from "../api.js";
 import CopyButton from "../components/CopyButton.jsx";
 import StatusBadge from "../components/StatusBadge.jsx";
 
-function AuditLogPage() {
+function AuditLogPage({ role = null }) {
   const [entries, setEntries] = useState([]);
   const [entityTypeFilter, setEntityTypeFilter] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(Boolean(role));
   const [error, setError] = useState(null);
   const [expandedId, setExpandedId] = useState(null);
 
@@ -15,6 +15,10 @@ function AuditLogPage() {
   const [verifyError, setVerifyError] = useState(null);
 
   async function loadEntries(entityType = entityTypeFilter) {
+    if (!role) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -138,13 +142,18 @@ function AuditLogPage() {
         <div className="card-header">
           <h2>Entries ({entries.length})</h2>
         </div>
-        {error && (
+        {!role && (
+          <div className="alert alert-info">
+            Enter your <strong>admin</strong> or <strong>manager</strong> access key in the sidebar to view and verify the audit log.
+          </div>
+        )}
+        {role && error && (
           <div className="alert alert-error">
             <strong>Unable to load audit log:</strong> {error}
           </div>
         )}
         {loading && <p className="muted">Loading audit log...</p>}
-        {!loading && !error && entries.length === 0 && (
+        {role && !loading && !error && entries.length === 0 && (
           <div className="empty-state">
             <p className="empty-state-title">No audit entries recorded yet</p>
             <p>Trigger a workflow run to populate the hash-chained audit trail.</p>

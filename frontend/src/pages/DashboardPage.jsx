@@ -12,16 +12,20 @@ const ALL_STATUSES = [
   "cancelled",
 ];
 
-function DashboardPage({ onNavigate, onOpenRun }) {
+function DashboardPage({ role = null, onNavigate, onOpenRun }) {
   const [runs, setRuns] = useState([]);
   const [pendingApprovals, setPendingApprovals] = useState([]);
   const [deadLetters, setDeadLetters] = useState([]);
   const [auditStatus, setAuditStatus] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(Boolean(role));
   const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState(null);
 
   async function loadDashboard() {
+    if (!role) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -92,7 +96,12 @@ function DashboardPage({ onNavigate, onOpenRun }) {
         </div>
       </div>
 
-      {error && (
+      {!role && (
+        <div className="alert alert-info">
+          Enter your <strong>admin</strong> or <strong>manager</strong> access key in the left sidebar and click <strong>Unlock</strong> to view live dashboard metrics.
+        </div>
+      )}
+      {role && error && (
         <div className="alert alert-error">
           <strong>Could not load dashboard metrics:</strong> {error}
         </div>
@@ -159,6 +168,8 @@ function DashboardPage({ onNavigate, onOpenRun }) {
               ? auditStatus.valid
                 ? `${auditStatus.checked_entries} / ${auditStatus.total_entries} entries intact`
                 : `Broken at sequence #${auditStatus.broken_at_sequence}`
+              : !role
+              ? "Unlock with access key"
               : loading
               ? "Checking SHA-256 chain..."
               : "Unavailable — API request failed"}
@@ -224,10 +235,16 @@ function DashboardPage({ onNavigate, onOpenRun }) {
         </div>
 
         {loading && <p className="muted">Loading recent runs...</p>}
-        {!loading && recentRuns.length === 0 && (
+        {!loading && role && recentRuns.length === 0 && (
           <div className="empty-state">
             <p className="empty-state-title">No runs yet</p>
             <p>Go to Workflows and click “Run workflow” to trigger your first execution.</p>
+          </div>
+        )}
+        {!loading && !role && (
+          <div className="empty-state">
+            <p className="empty-state-title">Locked</p>
+            <p>Enter an access key in the sidebar to view recent runs.</p>
           </div>
         )}
         {!loading && recentRuns.length > 0 && (

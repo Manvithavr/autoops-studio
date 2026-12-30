@@ -3,14 +3,18 @@ import { apiRequest, formatDate, shortValue } from "../api.js";
 import CopyButton from "../components/CopyButton.jsx";
 import StatusBadge from "../components/StatusBadge.jsx";
 
-function DeadLettersPage({ onOpenRun }) {
+function DeadLettersPage({ role = null, onOpenRun }) {
   const [items, setItems] = useState([]);
   const [resolvedFilter, setResolvedFilter] = useState("false");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(Boolean(role));
   const [error, setError] = useState(null);
   const [expandedId, setExpandedId] = useState(null);
 
   async function loadDeadLetters(filter = resolvedFilter) {
+    if (!role) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -65,13 +69,18 @@ function DeadLettersPage({ onOpenRun }) {
         <div className="card-header">
           <h2>Dead Letter Entries ({items.length})</h2>
         </div>
-        {error && (
+        {!role && (
+          <div className="alert alert-info">
+            Enter your <strong>admin</strong> or <strong>manager</strong> access key in the sidebar to view dead letters.
+          </div>
+        )}
+        {role && error && (
           <div className="alert alert-error">
             <strong>Unable to load dead letters:</strong> {error}
           </div>
         )}
         {loading && <p className="muted">Loading dead letters...</p>}
-        {!loading && !error && items.length === 0 && (
+        {role && !loading && !error && items.length === 0 && (
           <div className="empty-state">
             <p className="empty-state-title">No dead letters found</p>
             <p>

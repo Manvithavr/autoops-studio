@@ -29,6 +29,10 @@ function ApprovalsPage({ role = null, onOpenRun }) {
   const [tokenSubmitting, setTokenSubmitting] = useState(false);
 
   async function loadApprovals(filter = statusFilter) {
+    if (!role) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -176,13 +180,13 @@ function ApprovalsPage({ role = null, onOpenRun }) {
         <div className="card-header">
           <h2>Approvals ({approvals.length})</h2>
         </div>
-        {error && (
+        {role && error && (
           <div className="alert alert-error">
             <strong>Unable to load approvals:</strong> {error}
           </div>
         )}
         {loading && <p className="muted">Loading approvals...</p>}
-        {!loading && !error && approvals.length === 0 && (
+        {role && !loading && !error && approvals.length === 0 && (
           <div className="empty-state">
             <p className="empty-state-title">
               No {statusFilter || ""} approvals found

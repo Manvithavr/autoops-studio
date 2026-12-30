@@ -32,10 +32,10 @@ function getTimelineGlyph(status, sequence) {
   return String(sequence);
 }
 
-function RunsPage({ initialRunId = null, initialStatusFilter = "" }) {
+function RunsPage({ role = null, initialRunId = null, initialStatusFilter = "" }) {
   const [runs, setRuns] = useState([]);
   const [statusFilter, setStatusFilter] = useState(initialStatusFilter || "");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(Boolean(role));
   const [error, setError] = useState(null);
   const [autoRefreshEnabled, setAutoRefreshEnabled] = useState(true);
 
@@ -46,6 +46,10 @@ function RunsPage({ initialRunId = null, initialStatusFilter = "" }) {
 
   const loadRuns = useCallback(
     async (filter, { silent = false } = {}) => {
+      if (!role) {
+        setLoading(false);
+        return;
+      }
       if (!silent) {
         setLoading(true);
         setError(null);
@@ -177,13 +181,18 @@ function RunsPage({ initialRunId = null, initialStatusFilter = "" }) {
         <div className="card-header">
           <h2>Runs ({runs.length})</h2>
         </div>
-        {error && (
+        {!role && (
+          <div className="alert alert-info">
+            Enter your <strong>admin</strong> or <strong>manager</strong> access key in the sidebar to view workflow runs.
+          </div>
+        )}
+        {role && error && (
           <div className="alert alert-error">
             <strong>Unable to load runs:</strong> {error}
           </div>
         )}
         {loading && <p className="muted">Loading runs...</p>}
-        {!loading && !error && runs.length === 0 && (
+        {role && !loading && !error && runs.length === 0 && (
           <div className="empty-state">
             <p className="empty-state-title">No runs match this filter</p>
             <p>Trigger a workflow from the Workflows page or switch the status filter.</p>

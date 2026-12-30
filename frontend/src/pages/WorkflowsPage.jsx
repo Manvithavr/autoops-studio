@@ -30,6 +30,10 @@ function WorkflowsPage({ role = null, onOpenRun }) {
   const [runResult, setRunResult] = useState(null);
 
   async function loadWorkflows() {
+    if (!role) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -300,13 +304,13 @@ function WorkflowsPage({ role = null, onOpenRun }) {
           <h2>Existing Workflows ({workflows.length})</h2>
         </div>
 
-        {error && (
+        {role && error && (
           <div className="alert alert-error">
             <strong>Unable to load workflows:</strong> {error}
           </div>
         )}
         {loading && <p className="muted">Loading workflows...</p>}
-        {!loading && !error && workflows.length === 0 && (
+        {role && !loading && !error && workflows.length === 0 && (
           <div className="empty-state">
             <p className="empty-state-title">No workflows yet</p>
             <p>Pick a recipe template above and click “Create Workflow” to get started.</p>
