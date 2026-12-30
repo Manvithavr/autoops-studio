@@ -70,6 +70,7 @@ function AuditLogPage({ role = null }) {
             <option value="run">run</option>
             <option value="step_run">step_run</option>
             <option value="approval">approval</option>
+            <option value="dead_letter">dead_letter</option>
             <option value="workflow">workflow</option>
           </select>
           <button

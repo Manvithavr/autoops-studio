@@ -189,6 +189,10 @@ class DeadLetterCreate(BaseModel):
     retry_count: int = Field(default=0, ge=0)
 
 
+class DeadLetterResolveRequest(BaseModel):
+    note: str | None = Field(default=None, max_length=2000)
+
+
 class DeadLetterRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

@@ -10,6 +10,11 @@ function DeadLettersPage({ role = null, onOpenRun }) {
   const [error, setError] = useState(null);
   const [expandedId, setExpandedId] = useState(null);
 
+  const [resolutionNote, setResolutionNote] = useState("");
+  const [resolvingId, setResolvingId] = useState(null);
+  const [actionError, setActionError] = useState(null);
+  const [actionSuccess, setActionSuccess] = useState(null);
+
   async function loadDeadLetters(filter = resolvedFilter) {
     if (!role) {
       setLoading(false);
@@ -34,6 +39,29 @@ function DeadLettersPage({ role = null, onOpenRun }) {
   useEffect(() => {
     loadDeadLetters(resolvedFilter);
   }, [resolvedFilter]);
+
+  async function handleResolve(dl) {
+    setActionError(null);
+    setActionSuccess(null);
+    setResolvingId(dl.id);
+    try {
+      const trimmedNote = resolutionNote.trim();
+      await apiRequest(`/dead-letters/${encodeURIComponent(dl.id)}/resolve`, {
+        method: "POST",
+        body: JSON.stringify({ note: trimmedNote || null }),
+      });
+      setActionSuccess(
+        `Dead letter ${shortValue(dl.id, 13)} marked as resolved and recorded in the audit log.`
+      );
+      setResolutionNote("");
+      if (expandedId === dl.id) setExpandedId(null);
+      await loadDeadLetters(resolvedFilter);
+    } catch (err) {
+      setActionError(err.message);
+    } finally {
+      setResolvingId(null);
+    }
+  }
 
   return (
     <div>
@@ -64,6 +92,26 @@ function DeadLettersPage({ role = null, onOpenRun }) {
           </button>
         </div>
       </div>
+
+      {actionError && <div className="alert alert-error">{actionError}</div>}
+      {actionSuccess && <div className="alert alert-success">{actionSuccess}</div>}
+
+      {role && resolvedFilter !== "true" && (
+        <section className="card">
+          <div className="card-header">
+            <h2>Resolution Note (optional)</h2>
+          </div>
+          <label className="field">
+            Note recorded in the audit log when clicking “Mark as resolved”
+            <input
+              type="text"
+              value={resolutionNote}
+              onChange={(e) => setResolutionNote(e.target.value)}
+              placeholder="e.g., Old test failure, fixed"
+            />
+          </label>
+        </section>
+      )}
 
       <section className="card">
         <div className="card-header">
@@ -101,85 +149,105 @@ function DeadLettersPage({ role = null, onOpenRun }) {
                   <th>Error</th>
                   <th>Status</th>
                   <th>Created</th>
-                  <th>Details</th>
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {items.map((dl) => (
-                  <Fragment key={dl.id}>
-                    <tr>
-                      <td>
-                        <code>{dl.task_name}</code>
-                      </td>
-                      <td>
-                        {dl.run_id ? (
-                          <span className="id-cell">
-                            <button
-                              type="button"
-                              className="btn-link"
-                              onClick={() => onOpenRun(dl.run_id)}
-                              title={dl.run_id}
-                            >
-                              <code>{shortValue(dl.run_id, 13)}</code>
-                            </button>
-                            <CopyButton value={dl.run_id} compact />
-                          </span>
-                        ) : (
-                          "—"
-                        )}
-                      </td>
-                      <td>{dl.retry_count}</td>
-                      <td className="error-cell">{dl.error_message}</td>
-                      <td>
-                        <StatusBadge
-                          status={dl.resolved ? "resolved" : "unresolved"}
-                        />
-                      </td>
-                      <td>{formatDate(dl.created_at)}</td>
-                      <td>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() =>
-                            setExpandedId((cur) => (cur === dl.id ? null : dl.id))
-                          }
-                        >
-                          {expandedId === dl.id ? "Hide" : "Inspect"}
-                        </button>
-                      </td>
-                    </tr>
-                    {expandedId === dl.id && (
+                {items.map((dl) => {
+                  const busy = resolvingId === dl.id;
+                  return (
+                    <Fragment key={dl.id}>
                       <tr>
-                        <td colSpan={7}>
-                          <div className="meta-row" style={{ marginBottom: "0.4rem" }}>
+                        <td>
+                          <code>{dl.task_name}</code>
+                        </td>
+                        <td>
+                          {dl.run_id ? (
                             <span className="id-cell">
-                              <strong>Dead Letter ID:</strong> <code>{dl.id}</code>
-                              <CopyButton value={dl.id} compact />
+                              <button
+                                type="button"
+                                className="btn-link"
+                                onClick={() => onOpenRun(dl.run_id)}
+                                title={dl.run_id}
+                              >
+                                <code>{shortValue(dl.run_id, 13)}</code>
+                              </button>
+                              <CopyButton value={dl.run_id} compact />
                             </span>
-                            {dl.run_id && (
-                              <span className="id-cell">
-                                <strong>Run ID:</strong> <code>{dl.run_id}</code>
-                                <CopyButton value={dl.run_id} compact />
-                              </span>
-                            )}
-                          </div>
-                          <strong>Payload</strong>
-                          <pre className="json-box">
-                            {JSON.stringify(dl.payload, null, 2)}
-                          </pre>
-                          {dl.traceback && (
-                            <>
-                              <strong style={{ display: "block", marginTop: "0.75rem" }}>
-                                Traceback
-                              </strong>
-                              <pre className="json-box">{dl.traceback}</pre>
-                            </>
+                          ) : (
+                            "—"
                           )}
                         </td>
+                        <td>{dl.retry_count}</td>
+                        <td className="error-cell">{dl.error_message}</td>
+                        <td>
+                          <StatusBadge
+                            status={dl.resolved ? "resolved" : "unresolved"}
+                          />
+                          {dl.resolved_at && (
+                            <div className="muted text-sm">
+                              {formatDate(dl.resolved_at)}
+                            </div>
+                          )}
+                        </td>
+                        <td>{formatDate(dl.created_at)}</td>
+                        <td>
+                          <div className="row-actions">
+                            {!dl.resolved && (
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-success"
+                                disabled={busy || !role}
+                                onClick={() => handleResolve(dl)}
+                              >
+                                {busy ? "Resolving..." : "Mark as resolved"}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() =>
+                                setExpandedId((cur) => (cur === dl.id ? null : dl.id))
+                              }
+                            >
+                              {expandedId === dl.id ? "Hide" : "Inspect"}
+                            </button>
+                          </div>
+                        </td>
                       </tr>
-                    )}
-                  </Fragment>
-                ))}
+                      {expandedId === dl.id && (
+                        <tr>
+                          <td colSpan={7}>
+                            <div className="meta-row" style={{ marginBottom: "0.4rem" }}>
+                              <span className="id-cell">
+                                <strong>Dead Letter ID:</strong> <code>{dl.id}</code>
+                                <CopyButton value={dl.id} compact />
+                              </span>
+                              {dl.run_id && (
+                                <span className="id-cell">
+                                  <strong>Run ID:</strong> <code>{dl.run_id}</code>
+                                  <CopyButton value={dl.run_id} compact />
+                                </span>
+                              )}
+                            </div>
+                            <strong>Payload</strong>
+                            <pre className="json-box">
+                              {JSON.stringify(dl.payload, null, 2)}
+                            </pre>
+                            {dl.traceback && (
+                              <>
+                                <strong style={{ display: "block", marginTop: "0.75rem" }}>
+                                  Traceback
+                                </strong>
+                                <pre className="json-box">{dl.traceback}</pre>
+                              </>
+                            )}
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
               </tbody>
             </table>
           </div>
