@@ -1,47 +1,33 @@
 import { Fragment, useEffect, useState } from "react";
 import { apiRequest, formatDate, shortValue } from "../api.js";
+import CopyButton from "../components/CopyButton.jsx";
 import StatusBadge from "../components/StatusBadge.jsx";
+import { buildDefaultRunPayload, WORKFLOW_RECIPES } from "../recipes.js";
 
-const DEFAULT_DEFINITION = JSON.stringify(
-  {
-    rules: [
-      {
-        name: "high_value",
-        condition: { field: "amount", op: "gte", value: 1000 },
-      },
-    ],
-    steps: [
-      { key: "validate", type: "task" },
-      {
-        key: "notify",
-        type: "smtp",
-        rule: "high_value",
-        config: {
-          to: "finance@example.com",
-          subject: "Review order {{order_id}}",
-          body: "Amount: {{amount}}",
-        },
-      },
-    ],
-  },
-  null,
-  2
-);
-
-function WorkflowsPage() {
+function WorkflowsPage({ onOpenRun }) {
   const [workflows, setWorkflows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [expandedId, setExpandedId] = useState(null);
 
+  const [selectedRecipeId, setSelectedRecipeId] = useState(WORKFLOW_RECIPES[0].id);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [version, setVersion] = useState(1);
   const [isActive, setIsActive] = useState(true);
-  const [definitionText, setDefinitionText] = useState(DEFAULT_DEFINITION);
+  const [definitionText, setDefinitionText] = useState(
+    JSON.stringify(WORKFLOW_RECIPES[0].definition, null, 2)
+  );
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState(null);
   const [formSuccess, setFormSuccess] = useState(null);
+
+  // Run Workflow modal state
+  const [runModalWorkflow, setRunModalWorkflow] = useState(null);
+  const [runPayloadText, setRunPayloadText] = useState(() => buildDefaultRunPayload("large"));
+  const [runSubmitting, setRunSubmitting] = useState(false);
+  const [runError, setRunError] = useState(null);
+  const [runResult, setRunResult] = useState(null);
 
   async function loadWorkflows() {
     setLoading(true);
@@ -60,13 +46,37 @@ function WorkflowsPage() {
     loadWorkflows();
   }, []);
 
-  function handleFormatJson() {
+  function handleRecipeChange(recipeId) {
+    setSelectedRecipeId(recipeId);
     setFormError(null);
+    setFormSuccess(null);
+    const recipe = WORKFLOW_RECIPES.find((item) => item.id === recipeId);
+    if (!recipe) return;
+    setDefinitionText(JSON.stringify(recipe.definition, null, 2));
+    if (!name.trim()) {
+      setName(recipe.name);
+    }
+    if (!description.trim()) {
+      setDescription(recipe.description);
+    }
+  }
+
+  function handleApplyRecipeNow() {
+    const recipe = WORKFLOW_RECIPES.find((item) => item.id === selectedRecipeId);
+    if (!recipe) return;
+    setDefinitionText(JSON.stringify(recipe.definition, null, 2));
+    setName(recipe.name);
+    setDescription(recipe.description);
+    setFormError(null);
+  }
+
+  function handleFormatJson(text, setter, errorSetter) {
+    errorSetter(null);
     try {
-      const parsed = JSON.parse(definitionText);
-      setDefinitionText(JSON.stringify(parsed, null, 2));
+      const parsed = JSON.parse(text);
+      setter(JSON.stringify(parsed, null, 2));
     } catch (err) {
-      setFormError(`Invalid JSON: ${err.message}`);
+      errorSetter(`Invalid JSON syntax: ${err.message}`);
     }
   }
 
@@ -76,7 +86,7 @@ function WorkflowsPage() {
     setFormSuccess(null);
 
     if (!name.trim()) {
-      setFormError("Workflow name is required.");
+      setFormError("Please enter a workflow name.");
       return;
     }
 
@@ -93,7 +103,7 @@ function WorkflowsPage() {
       typeof parsedDefinition !== "object" ||
       Array.isArray(parsedDefinition)
     ) {
-      setFormError("Definition must be a JSON object.");
+      setFormError("Workflow definition must be a JSON object with rules and/or steps.");
       return;
     }
 
@@ -121,13 +131,63 @@ function WorkflowsPage() {
     }
   }
 
+  function openRunModal(workflow) {
+    setRunModalWorkflow(workflow);
+    setRunPayloadText(buildDefaultRunPayload("large"));
+    setRunError(null);
+    setRunResult(null);
+  }
+
+  function closeRunModal() {
+    setRunModalWorkflow(null);
+    setRunError(null);
+    setRunResult(null);
+  }
+
+  async function handleTriggerRun(event) {
+    event.preventDefault();
+    if (!runModalWorkflow) return;
+    setRunError(null);
+    setRunResult(null);
+
+    let parsedPayload;
+    try {
+      parsedPayload = JSON.parse(runPayloadText);
+    } catch (err) {
+      setRunError(`Invalid JSON test payload: ${err.message}`);
+      return;
+    }
+
+    if (
+      !parsedPayload ||
+      typeof parsedPayload !== "object" ||
+      Array.isArray(parsedPayload)
+    ) {
+      setRunError("Test payload must be a JSON object (for example: {\"total\": 150000}).");
+      return;
+    }
+
+    setRunSubmitting(true);
+    try {
+      const resp = await apiRequest(`/webhooks/${encodeURIComponent(runModalWorkflow.id)}`, {
+        method: "POST",
+        body: JSON.stringify(parsedPayload),
+      });
+      setRunResult(resp);
+    } catch (err) {
+      setRunError(err.message);
+    } finally {
+      setRunSubmitting(false);
+    }
+  }
+
   return (
     <div>
       <div className="page-header">
         <div>
           <h1>Workflows</h1>
           <p className="page-subtitle">
-            Create workflow definitions with JSON and inspect existing workflows.
+            Create workflow definitions from recipe templates or JSON, and trigger test runs directly.
           </p>
         </div>
         <button type="button" className="btn" onClick={loadWorkflows} disabled={loading}>
@@ -136,7 +196,26 @@ function WorkflowsPage() {
       </div>
 
       <section className="card">
-        <h2>Create Workflow</h2>
+        <div className="card-header">
+          <h2>Create Workflow</h2>
+          <div className="toolbar">
+            <select
+              value={selectedRecipeId}
+              onChange={(e) => handleRecipeChange(e.target.value)}
+              aria-label="Recipe template"
+            >
+              {WORKFLOW_RECIPES.map((recipe) => (
+                <option key={recipe.id} value={recipe.id}>
+                  Recipe: {recipe.label}
+                </option>
+              ))}
+            </select>
+            <button type="button" className="btn btn-sm" onClick={handleApplyRecipeNow}>
+              Load template
+            </button>
+          </div>
+        </div>
+
         {formError && <div className="alert alert-error">{formError}</div>}
         {formSuccess && <div className="alert alert-success">{formSuccess}</div>}
 
@@ -148,7 +227,7 @@ function WorkflowsPage() {
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="invoice-approval"
+                placeholder="receipt-approval-and-save"
                 required
               />
             </label>
@@ -158,7 +237,7 @@ function WorkflowsPage() {
                 type="text"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Approve high-value invoices"
+                placeholder="Approve large receipts and save small ones"
               />
             </label>
             <label className="field">
@@ -178,7 +257,7 @@ function WorkflowsPage() {
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={handleFormatJson}
+                onClick={() => handleFormatJson(definitionText, setDefinitionText, setFormError)}
               >
                 Format JSON
               </button>
@@ -197,10 +276,10 @@ function WorkflowsPage() {
               checked={isActive}
               onChange={(e) => setIsActive(e.target.checked)}
             />
-            Active
+            Active (can receive webhook triggers)
           </label>
 
-          <div className="toolbar" style={{ marginTop: "0.9rem" }}>
+          <div className="toolbar" style={{ marginTop: "0.95rem" }}>
             <button type="submit" className="btn btn-primary" disabled={submitting}>
               {submitting ? "Creating..." : "Create Workflow"}
             </button>
@@ -209,11 +288,21 @@ function WorkflowsPage() {
       </section>
 
       <section className="card">
-        <h2>Existing Workflows ({workflows.length})</h2>
-        {error && <div className="alert alert-error">{error}</div>}
-        {loading && <p>Loading workflows...</p>}
+        <div className="card-header">
+          <h2>Existing Workflows ({workflows.length})</h2>
+        </div>
+
+        {error && (
+          <div className="alert alert-error">
+            <strong>Unable to load workflows:</strong> {error}
+          </div>
+        )}
+        {loading && <p className="muted">Loading workflows...</p>}
         {!loading && !error && workflows.length === 0 && (
-          <p className="empty-state">No workflows created yet.</p>
+          <div className="empty-state">
+            <p className="empty-state-title">No workflows yet</p>
+            <p>Pick a recipe template above and click “Create Workflow” to get started.</p>
+          </div>
         )}
         {!loading && workflows.length > 0 && (
           <div className="table-wrap">
@@ -223,9 +312,9 @@ function WorkflowsPage() {
                   <th>Name</th>
                   <th>Version</th>
                   <th>Status</th>
-                  <th>ID</th>
+                  <th>Workflow ID</th>
                   <th>Created</th>
-                  <th>Definition</th>
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -235,9 +324,7 @@ function WorkflowsPage() {
                       <td>
                         <strong>{wf.name}</strong>
                         {wf.description && (
-                          <div style={{ color: "#64748b", fontSize: "12px" }}>
-                            {wf.description}
-                          </div>
+                          <div className="muted text-sm">{wf.description}</div>
                         )}
                       </td>
                       <td>v{wf.version}</td>
@@ -245,26 +332,56 @@ function WorkflowsPage() {
                         <StatusBadge status={wf.is_active ? "active" : "inactive"} />
                       </td>
                       <td>
-                        <code title={wf.id}>{shortValue(wf.id, 13)}</code>
+                        <span className="id-cell">
+                          <code title={wf.id}>{shortValue(wf.id, 13)}</code>
+                          <CopyButton value={wf.id} compact />
+                        </span>
                       </td>
                       <td>{formatDate(wf.created_at)}</td>
                       <td>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() =>
-                            setExpandedId((cur) => (cur === wf.id ? null : wf.id))
-                          }
-                        >
-                          {expandedId === wf.id ? "Hide JSON" : "View JSON"}
-                        </button>
+                        <div className="row-actions">
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary"
+                            disabled={!wf.is_active}
+                            title={
+                              wf.is_active
+                                ? "Trigger this workflow with JSON test data"
+                                : "Inactive workflows cannot be triggered"
+                            }
+                            onClick={() => openRunModal(wf)}
+                          >
+                            Run workflow
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() =>
+                              setExpandedId((cur) => (cur === wf.id ? null : wf.id))
+                            }
+                          >
+                            {expandedId === wf.id ? "Hide JSON" : "View JSON"}
+                          </button>
+                        </div>
                       </td>
                     </tr>
                     {expandedId === wf.id && (
                       <tr>
                         <td colSpan={6}>
-                          <div style={{ fontSize: "12px", color: "#64748b", marginBottom: "0.25rem" }}>
-                            Webhook URL: <code>POST /webhooks/{wf.id}</code>
+                          <div className="meta-row" style={{ marginBottom: "0.35rem" }}>
+                            <span className="id-cell">
+                              <strong>Full ID:</strong> <code>{wf.id}</code>
+                              <CopyButton value={wf.id} compact />
+                            </span>
+                            <span className="id-cell">
+                              <strong>Webhook:</strong>{" "}
+                              <code>POST /webhooks/{wf.id}</code>
+                              <CopyButton
+                                value={`http://localhost:8000/webhooks/${wf.id}`}
+                                label="Copy URL"
+                                compact
+                              />
+                            </span>
                           </div>
                           <pre className="json-box">
                             {JSON.stringify(wf.definition, null, 2)}
@@ -279,6 +396,106 @@ function WorkflowsPage() {
           </div>
         )}
       </section>
+
+      {runModalWorkflow && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="run-modal-title"
+          onClick={closeRunModal}
+        >
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="card-header">
+              <div>
+                <h2 id="run-modal-title">Run Workflow: {runModalWorkflow.name}</h2>
+                <p className="page-subtitle">
+                  Sends JSON test data to <code>POST /webhooks/{shortValue(runModalWorkflow.id, 13)}</code>
+                </p>
+              </div>
+              <button type="button" className="btn btn-sm" onClick={closeRunModal}>
+                Close
+              </button>
+            </div>
+
+            {runError && <div className="alert alert-error">{runError}</div>}
+            {runResult && (
+              <div className="alert alert-success">
+                <div>
+                  <strong>Run queued!</strong> Status: <StatusBadge status={runResult.status} />
+                </div>
+                <div className="id-cell" style={{ marginTop: "0.45rem" }}>
+                  <span>
+                    Run ID: <code>{runResult.run_id}</code>
+                  </span>
+                  <CopyButton value={runResult.run_id} compact />
+                </div>
+                <div className="toolbar" style={{ marginTop: "0.65rem" }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={() => {
+                      const targetId = runResult.run_id;
+                      closeRunModal();
+                      onOpenRun(targetId);
+                    }}
+                  >
+                    Inspect Run Details
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <form onSubmit={handleTriggerRun}>
+              <label className="field">
+                <div className="toolbar" style={{ justifyContent: "space-between" }}>
+                  <span>Test Payload (JSON)</span>
+                  <div className="toolbar">
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => setRunPayloadText(buildDefaultRunPayload("small"))}
+                    >
+                      Small sample
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => setRunPayloadText(buildDefaultRunPayload("large"))}
+                    >
+                      Large sample
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() =>
+                        handleFormatJson(runPayloadText, setRunPayloadText, setRunError)
+                      }
+                    >
+                      Format JSON
+                    </button>
+                  </div>
+                </div>
+                <textarea
+                  className="json-editor"
+                  value={runPayloadText}
+                  onChange={(e) => setRunPayloadText(e.target.value)}
+                  spellCheck={false}
+                />
+              </label>
+
+              <div className="toolbar" style={{ marginTop: "0.95rem", justifyContent: "flex-end" }}>
+                <button type="button" className="btn" onClick={closeRunModal}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={runSubmitting}>
+                  {runSubmitting ? "Triggering..." : "Send Test Event"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

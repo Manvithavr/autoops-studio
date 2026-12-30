@@ -12,11 +12,23 @@ function getBadgeClass(status) {
   if (["running"].includes(value)) {
     return "badge badge-info";
   }
+  if (["skipped", "cancelled", "inactive"].includes(value)) {
+    return "badge badge-muted";
+  }
   return "badge badge-neutral";
 }
 
+function formatLabel(status) {
+  return String(status || "unknown").replace(/_/g, " ");
+}
+
 function StatusBadge({ status }) {
-  return <span className={getBadgeClass(status)}>{status}</span>;
+  return (
+    <span className={getBadgeClass(status)}>
+      <span className="badge-dot" aria-hidden="true" />
+      {formatLabel(status)}
+    </span>
+  );
 }
 
 export default StatusBadge;

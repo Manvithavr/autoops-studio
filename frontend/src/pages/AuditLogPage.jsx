@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from "react";
 import { apiRequest, formatDate, shortValue } from "../api.js";
+import CopyButton from "../components/CopyButton.jsx";
 import StatusBadge from "../components/StatusBadge.jsx";
 
 function AuditLogPage() {
@@ -52,7 +53,7 @@ function AuditLogPage() {
         <div>
           <h1>Audit Log</h1>
           <p className="page-subtitle">
-            Append-only SHA-256 hash-chained audit trail across all runs and decisions.
+            Append-only SHA-256 hash-chained audit trail protected by PostgreSQL immutability triggers.
           </p>
         </div>
         <div className="toolbar">
@@ -86,12 +87,16 @@ function AuditLogPage() {
         </div>
       </div>
 
-      {verifyError && <div className="alert alert-error">{verifyError}</div>}
+      {verifyError && (
+        <div className="alert alert-error">
+          <strong>Verification request failed:</strong> {verifyError}
+        </div>
+      )}
       {verifyResult && (
         <div
           className={`alert ${verifyResult.valid ? "alert-success" : "alert-error"}`}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.55rem", flexWrap: "wrap" }}>
             <StatusBadge status={verifyResult.valid ? "valid" : "invalid"} />
             <strong>
               {verifyResult.valid
@@ -100,25 +105,28 @@ function AuditLogPage() {
             </strong>
           </div>
           {!verifyResult.valid && (
-            <div style={{ marginTop: "0.5rem", fontSize: "12.5px" }}>
+            <div style={{ marginTop: "0.55rem", fontSize: "12.5px", display: "grid", gap: "0.25rem" }}>
               <div>
                 <strong>Reason:</strong> {verifyResult.reason}
               </div>
               {verifyResult.broken_at_id && (
-                <div>
+                <div className="id-cell">
                   <strong>Entry ID:</strong> <code>{verifyResult.broken_at_id}</code>
+                  <CopyButton value={verifyResult.broken_at_id} compact />
                 </div>
               )}
               {verifyResult.expected_hash && (
-                <div>
+                <div className="id-cell">
                   <strong>Expected hash:</strong>{" "}
                   <code>{verifyResult.expected_hash}</code>
+                  <CopyButton value={verifyResult.expected_hash} compact />
                 </div>
               )}
               {verifyResult.actual_hash && (
-                <div>
+                <div className="id-cell">
                   <strong>Actual hash:</strong>{" "}
                   <code>{verifyResult.actual_hash}</code>
+                  <CopyButton value={verifyResult.actual_hash} compact />
                 </div>
               )}
             </div>
@@ -127,11 +135,20 @@ function AuditLogPage() {
       )}
 
       <section className="card">
-        <h2>Entries ({entries.length})</h2>
-        {error && <div className="alert alert-error">{error}</div>}
-        {loading && <p>Loading audit log...</p>}
+        <div className="card-header">
+          <h2>Entries ({entries.length})</h2>
+        </div>
+        {error && (
+          <div className="alert alert-error">
+            <strong>Unable to load audit log:</strong> {error}
+          </div>
+        )}
+        {loading && <p className="muted">Loading audit log...</p>}
         {!loading && !error && entries.length === 0 && (
-          <p className="empty-state">No audit log entries recorded yet.</p>
+          <div className="empty-state">
+            <p className="empty-state-title">No audit entries recorded yet</p>
+            <p>Trigger a workflow run to populate the hash-chained audit trail.</p>
+          </div>
         )}
         {!loading && entries.length > 0 && (
           <div className="table-wrap">
@@ -161,10 +178,11 @@ function AuditLogPage() {
                       <td>
                         {entry.entity_type}
                         {entry.entity_id && (
-                          <div style={{ fontSize: "11.5px", color: "#64748b" }}>
+                          <div className="id-cell text-sm muted">
                             <code title={entry.entity_id}>
                               {shortValue(entry.entity_id, 10)}
                             </code>
+                            <CopyButton value={entry.entity_id} compact />
                           </div>
                         )}
                       </td>
@@ -197,17 +215,20 @@ function AuditLogPage() {
                     {expandedId === entry.id && (
                       <tr>
                         <td colSpan={8}>
-                          <div style={{ fontSize: "12px", marginBottom: "0.35rem" }}>
-                            <div>
+                          <div style={{ fontSize: "12px", display: "grid", gap: "0.3rem", marginBottom: "0.45rem" }}>
+                            <div className="id-cell">
                               <strong>ID:</strong> <code>{entry.id}</code>
+                              <CopyButton value={entry.id} compact />
                             </div>
-                            <div>
+                            <div className="id-cell">
                               <strong>prev_hash:</strong>{" "}
                               <code>{entry.prev_hash}</code>
+                              <CopyButton value={entry.prev_hash} compact />
                             </div>
-                            <div>
+                            <div className="id-cell">
                               <strong>entry_hash:</strong>{" "}
                               <code>{entry.entry_hash}</code>
+                              <CopyButton value={entry.entry_hash} compact />
                             </div>
                           </div>
                           <pre className="json-box">

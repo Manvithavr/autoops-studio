@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { apiRequest, formatDate, shortValue } from "../api.js";
+import CopyButton from "../components/CopyButton.jsx";
 import StatusBadge from "../components/StatusBadge.jsx";
 
 const RUN_STATUSES = [
@@ -12,65 +13,116 @@ const RUN_STATUSES = [
   "cancelled",
 ];
 
-function RunsPage({ initialRunId = null }) {
+function formatDuration(startedAt, completedAt) {
+  if (!startedAt || !completedAt) return null;
+  const startMs = new Date(startedAt).getTime();
+  const endMs = new Date(completedAt).getTime();
+  if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs < startMs) return null;
+  const diffMs = endMs - startMs;
+  if (diffMs < 1000) return `${diffMs} ms`;
+  return `${(diffMs / 1000).toFixed(2)} s`;
+}
+
+function getTimelineGlyph(status, sequence) {
+  if (status === "completed") return "✓";
+  if (status === "failed") return "!";
+  if (status === "waiting_approval") return "…";
+  if (status === "skipped") return "–";
+  if (status === "running") return "↻";
+  return String(sequence);
+}
+
+function RunsPage({ initialRunId = null, initialStatusFilter = "" }) {
   const [runs, setRuns] = useState([]);
-  const [statusFilter, setStatusFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState(initialStatusFilter || "");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [autoRefreshEnabled, setAutoRefreshEnabled] = useState(true);
 
   const [selectedRunId, setSelectedRunId] = useState(initialRunId);
   const [runDetail, setRunDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState(null);
 
-  async function loadRuns(filter = statusFilter) {
-    setLoading(true);
-    setError(null);
-    try {
-      const qs = new URLSearchParams({ limit: "100" });
-      if (filter) qs.set("status", filter);
-      const data = await apiRequest(`/runs?${qs.toString()}`);
-      setRuns(data || []);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  }
+  const loadRuns = useCallback(
+    async (filter, { silent = false } = {}) => {
+      if (!silent) {
+        setLoading(true);
+        setError(null);
+      }
+      try {
+        const qs = new URLSearchParams({ limit: "100" });
+        if (filter) qs.set("status", filter);
+        const data = await apiRequest(`/runs?${qs.toString()}`);
+        setRuns(data || []);
+      } catch (err) {
+        if (!silent) setError(err.message);
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    []
+  );
 
-  async function loadRunDetail(runId) {
+  const loadRunDetail = useCallback(async (runId, { silent = false } = {}) => {
     if (!runId) {
       setRunDetail(null);
       return;
     }
-    setDetailLoading(true);
-    setDetailError(null);
+    if (!silent) {
+      setDetailLoading(true);
+      setDetailError(null);
+    }
     try {
       const data = await apiRequest(`/runs/${encodeURIComponent(runId)}`);
       setRunDetail(data);
     } catch (err) {
-      setDetailError(err.message);
-      setRunDetail(null);
+      if (!silent) {
+        setDetailError(err.message);
+        setRunDetail(null);
+      }
     } finally {
-      setDetailLoading(false);
+      if (!silent) setDetailLoading(false);
     }
-  }
+  }, []);
 
   useEffect(() => {
     loadRuns(statusFilter);
-  }, [statusFilter]);
+  }, [statusFilter, loadRuns]);
 
   useEffect(() => {
     if (selectedRunId) {
       loadRunDetail(selectedRunId);
     }
-  }, [selectedRunId]);
+  }, [selectedRunId, loadRunDetail]);
 
   useEffect(() => {
-    if (initialRunId) {
-      setSelectedRunId(initialRunId);
-    }
+    if (initialRunId) setSelectedRunId(initialRunId);
   }, [initialRunId]);
+
+  useEffect(() => {
+    if (initialStatusFilter !== undefined) {
+      setStatusFilter(initialStatusFilter || "");
+    }
+  }, [initialStatusFilter]);
+
+  const hasActiveRuns = runs.some(
+    (run) => run.status === "pending" || run.status === "running"
+  );
+  const selectedIsActive =
+    runDetail && (runDetail.status === "pending" || runDetail.status === "running");
+  const isPolling = autoRefreshEnabled && (hasActiveRuns || selectedIsActive);
+
+  useEffect(() => {
+    if (!isPolling) return undefined;
+    const timer = window.setInterval(() => {
+      loadRuns(statusFilter, { silent: true });
+      if (selectedRunId) {
+        loadRunDetail(selectedRunId, { silent: true });
+      }
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [isPolling, statusFilter, selectedRunId, loadRuns, loadRunDetail]);
 
   return (
     <div>
@@ -78,10 +130,24 @@ function RunsPage({ initialRunId = null }) {
         <div>
           <h1>Runs</h1>
           <p className="page-subtitle">
-            Monitor workflow runs and click a row to inspect its step details.
+            Monitor workflow executions and click any row to view its step-by-step timeline.
           </p>
         </div>
         <div className="toolbar">
+          {isPolling && (
+            <span className="live-pill">
+              <span className="pulse-dot" aria-hidden="true" />
+              Auto-refreshing
+            </span>
+          )}
+          <label className="checkbox-field" style={{ marginTop: 0 }}>
+            <input
+              type="checkbox"
+              checked={autoRefreshEnabled}
+              onChange={(e) => setAutoRefreshEnabled(e.target.checked)}
+            />
+            Auto-refresh
+          </label>
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
@@ -89,7 +155,7 @@ function RunsPage({ initialRunId = null }) {
           >
             {RUN_STATUSES.map((value) => (
               <option key={value || "all"} value={value}>
-                {value ? value : "All statuses"}
+                {value ? value.replace(/_/g, " ") : "All statuses"}
               </option>
             ))}
           </select>
@@ -108,11 +174,20 @@ function RunsPage({ initialRunId = null }) {
       </div>
 
       <section className="card">
-        <h2>Runs ({runs.length})</h2>
-        {error && <div className="alert alert-error">{error}</div>}
-        {loading && <p>Loading runs...</p>}
+        <div className="card-header">
+          <h2>Runs ({runs.length})</h2>
+        </div>
+        {error && (
+          <div className="alert alert-error">
+            <strong>Unable to load runs:</strong> {error}
+          </div>
+        )}
+        {loading && <p className="muted">Loading runs...</p>}
         {!loading && !error && runs.length === 0 && (
-          <p className="empty-state">No runs found.</p>
+          <div className="empty-state">
+            <p className="empty-state-title">No runs match this filter</p>
+            <p>Trigger a workflow from the Workflows page or switch the status filter.</p>
+          </div>
         )}
         {!loading && runs.length > 0 && (
           <div className="table-wrap">
@@ -135,12 +210,18 @@ function RunsPage({ initialRunId = null }) {
                     onClick={() => setSelectedRunId(run.id)}
                   >
                     <td>
-                      <code title={run.id}>{shortValue(run.id, 13)}</code>
+                      <span className="id-cell">
+                        <code title={run.id}>{shortValue(run.id, 13)}</code>
+                        <CopyButton value={run.id} compact />
+                      </span>
                     </td>
                     <td>
-                      <code title={run.workflow_id}>
-                        {shortValue(run.workflow_id, 13)}
-                      </code>
+                      <span className="id-cell">
+                        <code title={run.workflow_id}>
+                          {shortValue(run.workflow_id, 13)}
+                        </code>
+                        <CopyButton value={run.workflow_id} compact />
+                      </span>
                     </td>
                     <td>{run.trigger_type}</td>
                     <td>
@@ -158,28 +239,39 @@ function RunsPage({ initialRunId = null }) {
 
       {selectedRunId && (
         <section className="card">
-          <div className="page-header" style={{ marginBottom: "0.75rem" }}>
-            <h2 style={{ margin: 0 }}>Run Details</h2>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => {
-                setSelectedRunId(null);
-                setRunDetail(null);
-              }}
-            >
-              Close
-            </button>
+          <div className="card-header">
+            <h2>Run Details</h2>
+            <div className="toolbar">
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => loadRunDetail(selectedRunId)}
+                disabled={detailLoading}
+              >
+                Refresh details
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setSelectedRunId(null);
+                  setRunDetail(null);
+                }}
+              >
+                Close
+              </button>
+            </div>
           </div>
 
-          {detailLoading && <p>Loading step details...</p>}
+          {detailLoading && <p className="muted">Loading step timeline...</p>}
           {detailError && <div className="alert alert-error">{detailError}</div>}
 
           {runDetail && (
             <>
               <div className="meta-row">
-                <span>
+                <span className="id-cell">
                   <strong>Run ID:</strong> <code>{runDetail.id}</code>
+                  <CopyButton value={runDetail.id} compact />
                 </span>
                 <span>
                   <strong>Status:</strong> <StatusBadge status={runDetail.status} />
@@ -187,55 +279,72 @@ function RunsPage({ initialRunId = null }) {
                 <span>
                   <strong>Trigger:</strong> {runDetail.trigger_type}
                 </span>
+                {formatDuration(runDetail.started_at, runDetail.completed_at) && (
+                  <span>
+                    <strong>Duration:</strong>{" "}
+                    {formatDuration(runDetail.started_at, runDetail.completed_at)}
+                  </span>
+                )}
               </div>
 
               {runDetail.error_message && (
-                <div className="alert alert-error">{runDetail.error_message}</div>
+                <div className="alert alert-error">
+                  <strong>Run error:</strong> {runDetail.error_message}
+                </div>
               )}
 
-              <h3>Steps ({(runDetail.step_runs || []).length})</h3>
+              <h3>Execution Timeline ({(runDetail.step_runs || []).length} steps)</h3>
               {(!runDetail.step_runs || runDetail.step_runs.length === 0) ? (
-                <p className="empty-state">No step runs recorded yet.</p>
-              ) : (
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>#</th>
-                        <th>Step Key</th>
-                        <th>Type</th>
-                        <th>Status</th>
-                        <th>Attempt</th>
-                        <th>Output / Error</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {runDetail.step_runs.map((step) => (
-                        <tr key={step.id}>
-                          <td>{step.sequence}</td>
-                          <td>
-                            <code>{step.step_key}</code>
-                          </td>
-                          <td>{step.step_type}</td>
-                          <td>
-                            <StatusBadge status={step.status} />
-                          </td>
-                          <td>{step.attempt}</td>
-                          <td>
-                            {step.error_message && (
-                              <div className="error-cell">{step.error_message}</div>
-                            )}
-                            {step.output_payload && (
-                              <pre className="json-box">
-                                {JSON.stringify(step.output_payload, null, 2)}
-                              </pre>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                <div className="empty-state">
+                  <p className="empty-state-title">No steps recorded yet</p>
+                  <p>This run is queued and waiting for a Celery worker.</p>
                 </div>
+              ) : (
+                <ol className="timeline">
+                  {runDetail.step_runs.map((step) => {
+                    const duration = formatDuration(step.started_at, step.completed_at);
+                    return (
+                      <li key={step.id} className="timeline-item">
+                        <div className={`timeline-node ${step.status}`}>
+                          {getTimelineGlyph(step.status, step.sequence)}
+                        </div>
+                        <div className="timeline-card">
+                          <div className="timeline-head">
+                            <div className="timeline-title">
+                              <strong>
+                                #{step.sequence} {step.step_key}
+                              </strong>
+                              <span className="badge badge-neutral">{step.step_type}</span>
+                              <StatusBadge status={step.status} />
+                            </div>
+                            <span className="muted text-sm">
+                              Attempt {step.attempt}
+                              {duration ? ` · ${duration}` : ""}
+                            </span>
+                          </div>
+                          <div className="timeline-meta">
+                            <span>Started: {formatDate(step.started_at)}</span>
+                            <span>Completed: {formatDate(step.completed_at)}</span>
+                            <span className="id-cell">
+                              Step ID: <code title={step.id}>{shortValue(step.id, 10)}</code>
+                              <CopyButton value={step.id} compact />
+                            </span>
+                          </div>
+                          {step.error_message && (
+                            <div className="alert alert-error" style={{ marginTop: "0.6rem", marginBottom: 0 }}>
+                              {step.error_message}
+                            </div>
+                          )}
+                          {step.output_payload && (
+                            <pre className="json-box">
+                              {JSON.stringify(step.output_payload, null, 2)}
+                            </pre>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ol>
               )}
 
               <h3>Input Payload</h3>

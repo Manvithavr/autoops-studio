@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from "react";
 import { apiRequest, formatDate, shortValue } from "../api.js";
+import CopyButton from "../components/CopyButton.jsx";
 import StatusBadge from "../components/StatusBadge.jsx";
 
 function DeadLettersPage({ onOpenRun }) {
@@ -36,7 +37,7 @@ function DeadLettersPage({ onOpenRun }) {
         <div>
           <h1>Dead Letters</h1>
           <p className="page-subtitle">
-            Failed jobs that exhausted retries or hit permanent errors.
+            Failed jobs that exhausted exponential backoff retries or hit permanent errors.
           </p>
         </div>
         <div className="toolbar">
@@ -61,11 +62,24 @@ function DeadLettersPage({ onOpenRun }) {
       </div>
 
       <section className="card">
-        <h2>Dead Letter Entries ({items.length})</h2>
-        {error && <div className="alert alert-error">{error}</div>}
-        {loading && <p>Loading dead letters...</p>}
+        <div className="card-header">
+          <h2>Dead Letter Entries ({items.length})</h2>
+        </div>
+        {error && (
+          <div className="alert alert-error">
+            <strong>Unable to load dead letters:</strong> {error}
+          </div>
+        )}
+        {loading && <p className="muted">Loading dead letters...</p>}
         {!loading && !error && items.length === 0 && (
-          <p className="empty-state">No dead letters found.</p>
+          <div className="empty-state">
+            <p className="empty-state-title">No dead letters found</p>
+            <p>
+              {resolvedFilter === "false"
+                ? "Everything is running cleanly with no unresolved failures."
+                : "Try switching the filter to view other entries."}
+            </p>
+          </div>
         )}
         {!loading && items.length > 0 && (
           <div className="table-wrap">
@@ -90,14 +104,17 @@ function DeadLettersPage({ onOpenRun }) {
                       </td>
                       <td>
                         {dl.run_id ? (
-                          <button
-                            type="button"
-                            className="btn-link"
-                            onClick={() => onOpenRun(dl.run_id)}
-                            title={dl.run_id}
-                          >
-                            <code>{shortValue(dl.run_id, 13)}</code>
-                          </button>
+                          <span className="id-cell">
+                            <button
+                              type="button"
+                              className="btn-link"
+                              onClick={() => onOpenRun(dl.run_id)}
+                              title={dl.run_id}
+                            >
+                              <code>{shortValue(dl.run_id, 13)}</code>
+                            </button>
+                            <CopyButton value={dl.run_id} compact />
+                          </span>
                         ) : (
                           "—"
                         )}
@@ -125,6 +142,18 @@ function DeadLettersPage({ onOpenRun }) {
                     {expandedId === dl.id && (
                       <tr>
                         <td colSpan={7}>
+                          <div className="meta-row" style={{ marginBottom: "0.4rem" }}>
+                            <span className="id-cell">
+                              <strong>Dead Letter ID:</strong> <code>{dl.id}</code>
+                              <CopyButton value={dl.id} compact />
+                            </span>
+                            {dl.run_id && (
+                              <span className="id-cell">
+                                <strong>Run ID:</strong> <code>{dl.run_id}</code>
+                                <CopyButton value={dl.run_id} compact />
+                              </span>
+                            )}
+                          </div>
                           <strong>Payload</strong>
                           <pre className="json-box">
                             {JSON.stringify(dl.payload, null, 2)}
