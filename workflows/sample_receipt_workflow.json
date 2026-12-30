@@ -45,7 +45,7 @@
         "type": "database",
         "rule": "auto_save",
         "config": {
-          "query": "INSERT INTO receipts (receipt_id, source, total, subtotal, tax, item_count, raw_fields) VALUES (:receipt_id, :source, :total, :subtotal, :tax, :item_count, CAST(:raw_fields AS jsonb))",
+          "query": "INSERT INTO receipts (receipt_id, source, total, subtotal, tax, item_count, raw_fields) VALUES (:receipt_id, :source, :total, :subtotal, :tax, :item_count, CAST(:raw_fields AS jsonb)) ON CONFLICT (receipt_id) DO NOTHING",
           "params": {
             "receipt_id": "{{receipt_id}}",
             "source": "{{source}}",
