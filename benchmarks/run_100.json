@@ -1,0 +1,25 @@
+{
+  "timestamp": "2026-12-30T04:54:15.315381+00:00",
+  "workflow_id": "1d0ad394-c06f-4e2c-80c7-4eeaeec8ae42",
+  "total_receipts": 100,
+  "enqueued": 100,
+  "enqueue_errors": 0,
+  "finished": 100,
+  "timed_out": 0,
+  "succeeded": 100,
+  "success_rate_percent": 100.0,
+  "status_counts": {
+    "completed": 54,
+    "waiting_approval": 46
+  },
+  "batch_elapsed_seconds": 3.6897,
+  "avg_time_per_run_seconds": 1.657,
+  "min_time_per_run_seconds": 0.1499,
+  "p95_time_per_run_seconds": 3.0096,
+  "max_time_per_run_seconds": 3.1608,
+  "runs_per_minute": 1626.14,
+  "audit_chain_valid": true,
+  "audit_checked_entries": 2678,
+  "audit_total_entries": 2678,
+  "sample_errors": []
+}

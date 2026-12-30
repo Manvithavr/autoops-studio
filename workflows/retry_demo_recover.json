@@ -1,0 +1,27 @@
+{
+  "name": "retry-demo-recover",
+  "description": "Fails first 2 attempts with a temporary timeout, then succeeds on attempt 3.",
+  "version": 1,
+  "is_active": true,
+  "definition": {
+    "steps": [
+      {
+        "key": "validate_once",
+        "type": "task"
+      },
+      {
+        "key": "flaky_api_recovers",
+        "type": "simulated_api",
+        "retry": {
+          "max_retries": 3,
+          "base_delay_seconds": 1,
+          "max_delay_seconds": 4
+        },
+        "config": {
+          "fail_attempts": 2,
+          "error_message": "Simulated temporary timeout"
+        }
+      }
+    ]
+  }
+}

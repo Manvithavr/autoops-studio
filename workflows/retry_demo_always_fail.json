@@ -1,0 +1,27 @@
+{
+  "name": "retry-demo-always-fail",
+  "description": "Always fails with a temporary 503 outage until retries exhaust and moves to Dead Letters.",
+  "version": 1,
+  "is_active": true,
+  "definition": {
+    "steps": [
+      {
+        "key": "validate_once",
+        "type": "task"
+      },
+      {
+        "key": "flaky_api_always_fails",
+        "type": "simulated_api",
+        "retry": {
+          "max_retries": 2,
+          "base_delay_seconds": 1,
+          "max_delay_seconds": 4
+        },
+        "config": {
+          "always_fail": true,
+          "error_message": "Simulated 503 API outage"
+        }
+      }
+    ]
+  }
+}

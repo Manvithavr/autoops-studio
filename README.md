@@ -44,9 +44,12 @@ bpa-platform/
 ├── docker-compose.yml
 ├── README.md
 ├── benchmarks/
-│   └── latest_results.json          # Saved 60-receipt benchmark output
+│   ├── latest_results.json          # Saved 60-receipt benchmark output
+│   └── run_100.json                 # Saved 100-receipt benchmark output
 ├── workflows/
 │   ├── cord_receipt_workflow.json   # CORD receipt routing definition
+│   ├── retry_demo_always_fail.json  # Simulated outage -> dead-letter demo
+│   ├── retry_demo_recover.json      # Simulated fail-twice-then-succeed demo
 │   └── sample_receipt_workflow.json # Synthetic receipt routing definition
 ├── scripts/
 │   ├── benchmark_receipts.py        # Measures success rate, latency & runs/min
@@ -68,9 +71,9 @@ bpa-platform/
 │   │   ├── schemas/entities.py
 │   │   ├── routers/                 # auth, workflows, webhooks, triggers, runs, approvals, dead_letters, audit
 │   │   ├── services/                # audit, rules, approvals, retries, imap_trigger
-│   │   ├── connectors/              # base, registry, database, smtp, google_sheets
+│   │   ├── connectors/              # base, registry, database, smtp, google_sheets, simulated
 │   │   └── tasks/                   # workflow_tasks, imap_tasks
-│   └── tests/                       # 94 pytest unit + end-to-end tests
+│   └── tests/                       # 103 pytest unit + end-to-end tests
 └── frontend/
     ├── Dockerfile
     ├── package.json
@@ -150,6 +153,7 @@ All secrets and environment-specific settings live in `.env` (gitignored); [.env
 | `POST /approvals/id/{approval_id}/decision` | `manager` or `admin` | Approve or reject from the Pending Approvals UI (optional comment). |
 | `GET /approvals/{token}`, `POST /approvals/{token}/decision` | Single-use token | Load and submit emailed approval links without requiring an API key (`409` reused, `410` expired). |
 | `GET /dead-letters` | `manager` or `admin` | List failed/exhausted jobs (`run_id`, `resolved` filters). |
+| `POST /dead-letters/{id}/resolve` | `manager` or `admin` | Mark a dead letter as resolved with an optional note (recorded in `audit_log`). |
 | `GET /audit-log` | `manager` or `admin` | List SHA-256 hash-chained audit entries (`entity_type`, `entity_id` filters). |
 | `GET /audit-log/verify` | `manager` or `admin` | Verify every entry from sequence `1` to the latest; reports exact `broken_at_sequence` and `broken_at_id` if tampered. |
 
@@ -168,27 +172,41 @@ The platform is tested with **synthetic receipts modeled on the CORD receipt for
 docker compose exec backend pytest -v
 ```
 
-Latest result: **`94 passed in 2.32s`** covering:
+Latest result: **`103 passed in 4.15s`** covering:
 - `test_e2e_workflow.py` — Full pipeline: webhook → rules → approval (approve & reject, single-use token `409`) → actions (SMTP + idempotent SQLite DB) → exponential backoff retries without repeating completed steps → dead-lettering on exhausted retries → hash-chain verification & tamper detection.
 - `test_auth.py` — `ADMIN_API_KEY` / `MANAGER_API_KEY` enforcement (`401`, `403`, `503`), route guards, and keyless emailed approval tokens.
 - `test_approvals.py` — Token hashing, expiry (`410`), single-use enforcement (`409`), and non-leakage in audit logs.
 - `test_audit_log.py` — Valid/empty chains, tampered fields/links, deleted entries, and PostgreSQL trigger checks.
+- `test_dead_letters.py` — Resolving dead letters with/without notes, `409` duplicate resolve, `404` missing entry, and role guard.
 - `test_receipt_idempotency.py` — Duplicate insert returns `rowcount=1` then `0` with 1 row remaining, plus migration `0007`.
+- `test_simulated_connector.py` — `simulated_api` fail-twice-then-succeed, always-fail temporary errors, and validation.
 - `test_rules.py`, `test_connectors.py`, `test_imap_and_sheets.py`, `test_retries.py` — Rule operators (no `eval()`), connectors, IMAP deduplication, and backoff classification.
 
-### Live 60-Receipt Benchmark
+### Live Benchmarks
 
-Saved in [benchmarks/latest_results.json](benchmarks/latest_results.json) (run against `sample-receipt-routing` with Mailpit SMTP enabled):
+Saved in [benchmarks/latest_results.json](benchmarks/latest_results.json) (60 receipts) and [benchmarks/run_100.json](benchmarks/run_100.json) (100 receipts), run against `sample-receipt-routing` with Mailpit SMTP enabled:
 
-| Metric | Result |
-|---|---|
-| Total receipts | `60` (`29` `completed` auto-saves, `31` `waiting_approval`) |
-| Enqueue errors / timeouts | `0` / `0` |
-| **Success rate** | **`100.0%`** |
-| Total batch elapsed | `3.42 s` |
-| **Average time per run** | **`1.50 s`** (min `0.26 s`, p95 `2.67 s`, max `2.87 s`) |
-| **Throughput** | **`1,054.12 runs/min`** |
-| Audit hash chain verified | **`true` (`1,232 / 1,232` entries intact)** |
+| Metric | 60 Receipts (`latest_results.json`) | 100 Receipts (`run_100.json`) |
+|---|---|---|
+| Status split | `29` `completed`, `31` `waiting_approval` | `54` `completed`, `46` `waiting_approval` |
+| Enqueue errors / timeouts | `0` / `0` | `0` / `0` |
+| **Success rate** | **`100.0%`** | **`100.0%`** |
+| Total batch elapsed | `2.67 s` | `3.69 s` |
+| **Average time per run** | **`1.05 s`** (p95 `2.06 s`, max `2.15 s`) | **`1.66 s`** (p95 `3.01 s`, max `3.16 s`) |
+| **Throughput** | **`1,346.95 runs/min`** | **`1,626.14 runs/min`** |
+| Audit hash chain verified | **`true` (`1,770 / 1,770`)** | **`true` (`2,678 / 2,678`)** |
+
+## Retries & Dead-Letter Demo
+
+Use the built-in `simulated_api` connector (driven by PostgreSQL `step_run.attempt`) with [workflows/retry_demo_recover.json](workflows/retry_demo_recover.json) and [workflows/retry_demo_always_fail.json](workflows/retry_demo_always_fail.json):
+
+```powershell
+# Fails attempts 1 & 2 with temporary timeout, succeeds on attempt 3 (0 dead letters)
+Invoke-RestMethod -Method Post -Uri "http://localhost:8000/webhooks/<RETRY_RECOVER_WORKFLOW_ID>" -ContentType "application/json" -Body '{"demo":"fail_2_then_succeed"}'
+
+# Always fails until max_retries=2 exhausts -> moves to Dead Letters with retry_count=2
+Invoke-RestMethod -Method Post -Uri "http://localhost:8000/webhooks/<RETRY_ALWAYS_FAIL_WORKFLOW_ID>" -ContentType "application/json" -Body '{"demo":"always_fail"}'
+```
 
 ## Running Scripts & Benchmarks
 
