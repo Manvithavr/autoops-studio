@@ -15,11 +15,15 @@ data/
 __pycache__/
 *.py[cod]
 *.egg-info/
+.pytest_cache/
 .venv/
 venv/
 env/
 ENV/
 .virtualenv/
+
+# Celery Beat schedule DB
+celerybeat-schedule*
 
 # Node / Vite
 node_modules/
