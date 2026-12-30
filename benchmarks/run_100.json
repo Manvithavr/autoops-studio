@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-30T04:54:15.315381+00:00",
+  "timestamp": "2026-12-30T05:23:56.745818+00:00",
   "workflow_id": "1d0ad394-c06f-4e2c-80c7-4eeaeec8ae42",
   "total_receipts": 100,
   "enqueued": 100,
@@ -12,14 +12,14 @@
     "completed": 54,
     "waiting_approval": 46
   },
-  "batch_elapsed_seconds": 3.6897,
-  "avg_time_per_run_seconds": 1.657,
-  "min_time_per_run_seconds": 0.1499,
-  "p95_time_per_run_seconds": 3.0096,
-  "max_time_per_run_seconds": 3.1608,
-  "runs_per_minute": 1626.14,
+  "batch_elapsed_seconds": 4.2734,
+  "avg_time_per_run_seconds": 1.8733,
+  "min_time_per_run_seconds": 0.2487,
+  "p95_time_per_run_seconds": 3.4661,
+  "max_time_per_run_seconds": 3.7298,
+  "runs_per_minute": 1404.04,
   "audit_chain_valid": true,
-  "audit_checked_entries": 2678,
-  "audit_total_entries": 2678,
+  "audit_checked_entries": 4739,
+  "audit_total_entries": 4739,
   "sample_errors": []
 }
