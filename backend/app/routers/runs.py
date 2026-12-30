@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from app.auth import Role, get_current_role
 from app.db import get_db
 from app.models.entities import Run, RunStatus
 from app.schemas.entities import RunDetailRead, RunRead
@@ -18,6 +19,7 @@ def list_runs(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
+    _role: Role = Depends(get_current_role),
 ) -> list[Run]:
     stmt = select(Run).order_by(Run.created_at.desc())
     if workflow_id is not None:
@@ -29,7 +31,11 @@ def list_runs(
 
 
 @router.get("/{run_id}", response_model=RunDetailRead)
-def get_run(run_id: uuid.UUID, db: Session = Depends(get_db)) -> Run:
+def get_run(
+    run_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    _role: Role = Depends(get_current_role),
+) -> Run:
     stmt = (
         select(Run)
         .options(selectinload(Run.step_runs))

@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.auth import Role, get_current_role
 from app.db import get_db
 from app.models.entities import DeadLetter
 from app.schemas.entities import DeadLetterRead
@@ -18,6 +19,7 @@ def list_dead_letters(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
+    _role: Role = Depends(get_current_role),
 ) -> list[DeadLetter]:
     stmt = select(DeadLetter).order_by(DeadLetter.created_at.desc())
     if run_id is not None:

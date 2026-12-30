@@ -4,7 +4,7 @@ import CopyButton from "../components/CopyButton.jsx";
 import StatusBadge from "../components/StatusBadge.jsx";
 import { buildDefaultRunPayload, WORKFLOW_RECIPES } from "../recipes.js";
 
-function WorkflowsPage({ onOpenRun }) {
+function WorkflowsPage({ role = null, onOpenRun }) {
   const [workflows, setWorkflows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -216,6 +216,14 @@ function WorkflowsPage({ onOpenRun }) {
           </div>
         </div>
 
+        {role !== "admin" && (
+          <div className="alert alert-info">
+            Creating workflows requires the <strong>admin</strong> access key.{" "}
+            {role === "manager"
+              ? "You are currently signed in as manager (read-only for workflows)."
+              : "Enter your admin access key in the sidebar first."}
+          </div>
+        )}
         {formError && <div className="alert alert-error">{formError}</div>}
         {formSuccess && <div className="alert alert-success">{formSuccess}</div>}
 

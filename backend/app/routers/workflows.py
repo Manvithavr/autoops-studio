@@ -3,6 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.auth import Role, get_current_role, require_admin
 from app.db import get_db
 from app.models.entities import Workflow
 from app.schemas.entities import WorkflowCreate, WorkflowRead
@@ -11,7 +12,11 @@ router = APIRouter(prefix="/workflows", tags=["workflows"])
 
 
 @router.post("", response_model=WorkflowRead, status_code=status.HTTP_201_CREATED)
-def create_workflow(payload: WorkflowCreate, db: Session = Depends(get_db)) -> Workflow:
+def create_workflow(
+    payload: WorkflowCreate,
+    db: Session = Depends(get_db),
+    _role: Role = Depends(require_admin),
+) -> Workflow:
     workflow = Workflow(
         name=payload.name,
         description=payload.description,
@@ -38,6 +43,7 @@ def list_workflows(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
+    _role: Role = Depends(get_current_role),
 ) -> list[Workflow]:
     stmt = select(Workflow).order_by(Workflow.created_at.desc())
     if is_active is not None:

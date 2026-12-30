@@ -1,14 +1,31 @@
 export const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
 
+// Stored strictly in memory (cleared on page reload or clicking Clear)
+let _accessKey = "";
+
+export function setAccessKey(key) {
+  _accessKey = typeof key === "string" ? key.trim() : "";
+}
+
+export function getAccessKey() {
+  return _accessKey;
+}
+
 export async function apiRequest(path, options = {}) {
+  const headers = {
+    "Content-Type": "application/json",
+    ...(options.headers || {}),
+  };
+
+  if (_accessKey && !headers["X-API-Key"]) {
+    headers["X-API-Key"] = _accessKey;
+  }
+
   let response;
   try {
     response = await fetch(`${API_URL}${path}`, {
       ...options,
-      headers: {
-        "Content-Type": "application/json",
-        ...(options.headers || {}),
-      },
+      headers,
     });
   } catch (err) {
     throw new Error(

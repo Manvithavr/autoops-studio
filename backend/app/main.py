@@ -7,6 +7,7 @@ from app.config import settings
 from app.db import check_database
 from app.routers.approvals import router as approvals_router
 from app.routers.audit import router as audit_router
+from app.routers.auth import router as auth_router
 from app.routers.dead_letters import router as dead_letters_router
 from app.routers.runs import router as runs_router
 from app.routers.triggers import router as triggers_router
@@ -23,6 +24,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(auth_router)
 app.include_router(workflows_router)
 app.include_router(webhooks_router)
 app.include_router(triggers_router)

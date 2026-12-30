@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { apiRequest } from "./api.js";
+import { apiRequest, setAccessKey } from "./api.js";
 import ApprovalPage from "./ApprovalPage.jsx";
 import ApprovalsPage from "./pages/ApprovalsPage.jsx";
 import AuditLogPage from "./pages/AuditLogPage.jsx";
@@ -97,6 +97,13 @@ function App() {
   const [runsStatusFilter, setRunsStatusFilter] = useState("");
   const [health, setHealth] = useState(null);
 
+  // Access key lives strictly in React/module memory (never localStorage)
+  const [keyInput, setKeyInput] = useState("");
+  const [role, setRole] = useState(null);
+  const [authChecking, setAuthChecking] = useState(false);
+  const [authError, setAuthError] = useState(null);
+  const [authVersion, setAuthVersion] = useState(0);
+
   const approvalToken = getApprovalTokenFromPath(pathname);
 
   useEffect(() => {
@@ -111,6 +118,38 @@ function App() {
       .then((data) => setHealth(data))
       .catch(() => setHealth({ status: "degraded" }));
   }, [approvalToken]);
+
+  async function handleUnlock(event) {
+    event.preventDefault();
+    const trimmed = keyInput.trim();
+    if (!trimmed) {
+      setAuthError("Enter your admin or manager key.");
+      return;
+    }
+    setAuthChecking(true);
+    setAuthError(null);
+    setAccessKey(trimmed);
+    try {
+      const me = await apiRequest("/auth/me");
+      setRole(me.role);
+      setKeyInput("");
+      setAuthVersion((v) => v + 1);
+    } catch (err) {
+      setAccessKey("");
+      setRole(null);
+      setAuthError(err.message);
+    } finally {
+      setAuthChecking(false);
+    }
+  }
+
+  function handleClearKey() {
+    setAccessKey("");
+    setRole(null);
+    setKeyInput("");
+    setAuthError(null);
+    setAuthVersion((v) => v + 1);
+  }
 
   function navigate(targetPath, options = {}) {
     setSelectedRunId(options.runId || null);
@@ -134,26 +173,45 @@ function App() {
 
   function renderPage() {
     if (activePath === "/workflows") {
-      return <WorkflowsPage onOpenRun={openRun} />;
+      return (
+        <WorkflowsPage
+          key={`wf-${authVersion}`}
+          role={role}
+          onOpenRun={openRun}
+        />
+      );
     }
     if (activePath === "/runs") {
       return (
         <RunsPage
+          key={`runs-${authVersion}`}
           initialRunId={selectedRunId}
           initialStatusFilter={runsStatusFilter}
         />
       );
     }
     if (activePath === "/approvals") {
-      return <ApprovalsPage onOpenRun={openRun} />;
+      return (
+        <ApprovalsPage
+          key={`app-${authVersion}`}
+          role={role}
+          onOpenRun={openRun}
+        />
+      );
     }
     if (activePath === "/dead-letters") {
-      return <DeadLettersPage onOpenRun={openRun} />;
+      return <DeadLettersPage key={`dl-${authVersion}`} onOpenRun={openRun} />;
     }
     if (activePath === "/audit-log") {
-      return <AuditLogPage />;
+      return <AuditLogPage key={`audit-${authVersion}`} />;
     }
-    return <DashboardPage onNavigate={navigate} onOpenRun={openRun} />;
+    return (
+      <DashboardPage
+        key={`dash-${authVersion}`}
+        onNavigate={navigate}
+        onOpenRun={openRun}
+      />
+    );
   }
 
   const healthStatus = health ? health.status : "checking";
@@ -186,6 +244,43 @@ function App() {
         </nav>
 
         <div className="sidebar-footer">
+          <form className="auth-box" onSubmit={handleUnlock}>
+            <div className="auth-header">
+              <span>Access key</span>
+              <span className={`auth-role-pill ${role || ""}`}>
+                {role ? role : "locked"}
+              </span>
+            </div>
+            <input
+              type="password"
+              className="auth-input"
+              value={keyInput}
+              onChange={(e) => setKeyInput(e.target.value)}
+              placeholder={role ? "Switch key..." : "Enter access key"}
+              aria-label="Enter access key"
+              autoComplete="off"
+            />
+            {authError && <div className="auth-error">{authError}</div>}
+            <div className="auth-actions">
+              <button
+                type="submit"
+                className="auth-btn auth-btn-primary"
+                disabled={authChecking}
+              >
+                {authChecking ? "Checking..." : role ? "Switch" : "Unlock"}
+              </button>
+              {role && (
+                <button
+                  type="button"
+                  className="auth-btn"
+                  onClick={handleClearKey}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          </form>
+
           <div
             className={`api-status ${
               healthStatus === "ok"

@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     google_service_account_file: str = ""
     google_service_account_json: str = ""
 
+    # Role-based API keys (stored in .env)
+    admin_api_key: str = ""
+    manager_api_key: str = ""
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @property
