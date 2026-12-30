@@ -1,0 +1,62 @@
+{
+  "name": "sample-receipt-routing",
+  "description": "Receipts with total > 100000 require manager approval; all other receipts are saved directly to PostgreSQL.",
+  "version": 1,
+  "is_active": true,
+  "definition": {
+    "rules": [
+      {
+        "name": "needs_approval",
+        "condition": {
+          "field": "total",
+          "op": "gt",
+          "value": 100000
+        }
+      },
+      {
+        "name": "auto_save",
+        "condition": {
+          "not": {
+            "field": "total",
+            "op": "gt",
+            "value": 100000
+          }
+        }
+      }
+    ],
+    "steps": [
+      {
+        "key": "validate_receipt",
+        "type": "task"
+      },
+      {
+        "key": "manager_approval",
+        "type": "approval",
+        "rule": "needs_approval",
+        "config": {
+          "to": "manager@example.com",
+          "subject": "Approve receipt {{receipt_id}} from {{vendor}} ({{total}} {{currency}})",
+          "body": "Receipt {{receipt_id}} dated {{date}} from {{vendor}} has subtotal={{subtotal}}, tax={{tax}}, total={{total}} {{currency}}, item_count={{item_count}}. Please review and approve or reject.",
+          "expires_minutes": 60
+        }
+      },
+      {
+        "key": "save_receipt_to_db",
+        "type": "database",
+        "rule": "auto_save",
+        "config": {
+          "query": "INSERT INTO receipts (receipt_id, source, total, subtotal, tax, item_count, raw_fields) VALUES (:receipt_id, :source, :total, :subtotal, :tax, :item_count, CAST(:raw_fields AS jsonb))",
+          "params": {
+            "receipt_id": "{{receipt_id}}",
+            "source": "{{source}}",
+            "total": "{{total}}",
+            "subtotal": "{{subtotal}}",
+            "tax": "{{tax}}",
+            "item_count": "{{item_count}}",
+            "raw_fields": "{{raw_json}}"
+          }
+        }
+      }
+    ]
+  }
+}
