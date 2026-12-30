@@ -17,6 +17,7 @@ import argparse
 from datetime import datetime, timedelta, timezone
 import json
 import random
+import secrets
 import sys
 from typing import Any
 import urllib.error
@@ -58,6 +59,12 @@ _LARGE_ITEMS = [
 ]
 
 
+def make_run_prefix() -> str:
+    """Return a unique per-run prefix combining UTC timestamp and random hex."""
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+    return f"SIM-{timestamp}-{secrets.token_hex(3)}"
+
+
 def generate_receipts(
     count: int,
     *,
@@ -65,9 +72,14 @@ def generate_receipts(
     seed: int | None = None,
     currency_override: str | None = None,
     tax_rate: float = 0.10,
+    start_id: int = 1,
+    run_prefix: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Generate a deterministic-optional mix of small (<= threshold) and large (> threshold) receipts."""
+    """Generate a mix of small (<= threshold) and large (> threshold) receipts with unique IDs."""
+    if start_id < 1:
+        raise ValueError("start_id must be >= 1.")
     rng = random.Random(seed)
+    prefix = (run_prefix.strip() if run_prefix and run_prefix.strip() else make_run_prefix())
     base_date = datetime(2026, 12, 1, tzinfo=timezone.utc)
     receipts: list[dict[str, Any]] = []
 
@@ -77,7 +89,8 @@ def generate_receipts(
         vendor, default_currency = rng.choice(_VENDORS)
         currency = currency_override or default_currency
         receipt_date = (base_date + timedelta(days=rng.randint(0, 29))).strftime("%Y-%m-%d")
-        receipt_id = f"SIM-{i:04d}"
+        receipt_num = start_id + i - 1
+        receipt_id = f"{prefix}-{receipt_num:04d}"
 
         items: list[dict[str, Any]] = []
         if is_large:
@@ -216,7 +229,18 @@ def main() -> int:
         "--seed",
         type=int,
         default=42,
-        help="Random seed for reproducible output (default: 42).",
+        help="Random seed for reproducible item generation (default: 42).",
+    )
+    parser.add_argument(
+        "--start-id",
+        type=int,
+        default=1,
+        help="Starting sequence number for receipt IDs (default: 1).",
+    )
+    parser.add_argument(
+        "--run-prefix",
+        default=None,
+        help="Optional custom receipt ID prefix (defaults to unique SIM-<timestamp>-<hex>).",
     )
     parser.add_argument(
         "--timeout",
@@ -234,6 +258,9 @@ def main() -> int:
     if args.count < 1:
         print("Error: --count (-n) must be >= 1.", file=sys.stderr)
         return 2
+    if args.start_id < 1:
+        print("Error: --start-id must be >= 1.", file=sys.stderr)
+        return 2
     if not args.dry_run and not args.workflow_id:
         print("Error: --workflow-id is required unless --dry-run is set.", file=sys.stderr)
         return 2
@@ -243,6 +270,8 @@ def main() -> int:
         threshold=args.threshold,
         seed=args.seed,
         currency_override=args.currency,
+        start_id=args.start_id,
+        run_prefix=args.run_prefix,
     )
 
     large_count = sum(1 for r in receipts if r["total"] > args.threshold)
