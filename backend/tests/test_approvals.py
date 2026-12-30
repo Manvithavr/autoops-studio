@@ -7,7 +7,7 @@ from fastapi import HTTPException
 import pytest
 
 from app.models.entities import ApprovalStatus, RunStatus, StepRunStatus
-from app.routers.approvals import submit_approval_decision
+from app.routers.approvals import get_approval_by_token, submit_approval_decision
 from app.schemas.entities import ApprovalDecisionRequest
 from app.services.approvals import (
     generate_approval_token,
@@ -173,3 +173,67 @@ def test_expired_approval_link_returns_410_and_audits():
     assert approval.used_at is not None
     assert [c["action"] for c in audit_calls] == ["approval.expired"]
     db.commit.assert_called_once()
+
+
+def test_valid_link_works_once_then_rejects_reuse_and_never_leaks_token():
+    raw_token, approval, run, step_run = _make_fixture()
+    run.workflow_id = uuid.uuid4()
+    run.input_payload = {"total": 150000}
+    db = _make_fake_db(approval, run, step_run)
+    audit_calls = []
+    fake_task = SimpleNamespace(id="celery-resume-once")
+
+    with (
+        patch("app.routers.approvals.append_audit_log", side_effect=lambda *a, **kw: audit_calls.append(kw)),
+        patch("app.routers.approvals.process_workflow_run.delay", return_value=fake_task),
+    ):
+        first = submit_approval_decision(
+            raw_token,
+            ApprovalDecisionRequest(decision="approve", decided_by="manager@example.com"),
+            db=db,
+        )
+        assert first.approval_status == ApprovalStatus.APPROVED
+
+        # Re-submitting the exact same link must fail with 409 Conflict
+        with pytest.raises(HTTPException) as exc_info:
+            submit_approval_decision(
+                raw_token,
+                ApprovalDecisionRequest(decision="reject", decided_by="attacker@example.com"),
+                db=db,
+            )
+        assert exc_info.value.status_code == 409
+
+    # GET on the used link reports already_used=True and can_decide=False
+    detail = get_approval_by_token(raw_token, db=db)
+    assert detail.already_used is True
+    assert detail.can_decide is False
+    assert detail.status == ApprovalStatus.APPROVED
+
+    # Neither the raw token nor its hash may appear in audit log entries
+    serialized_audit = str(audit_calls)
+    assert raw_token not in serialized_audit
+    assert approval.token_hash not in serialized_audit
+
+
+def test_get_expired_approval_link_disables_decisions():
+    raw_token, approval, run, step_run = _make_fixture(expires_offset_minutes=-10)
+    run.workflow_id = uuid.uuid4()
+    run.input_payload = {"total": 200000}
+    db = _make_fake_db(approval, run, step_run)
+
+    detail = get_approval_by_token(raw_token, db=db)
+    assert detail.expired is True
+    assert detail.already_used is False
+    assert detail.can_decide is False
+    assert detail.status == ApprovalStatus.EXPIRED
+
+
+def test_audit_log_never_stores_raw_token_in_approval_model():
+    raw_token, token_hash = generate_approval_token()
+    assert raw_token != token_hash
+    from app.models.entities import Approval
+
+    column_names = {col.name for col in Approval.__table__.columns}
+    assert "token_hash" in column_names
+    assert "token" not in column_names
+    assert "raw_token" not in column_names

@@ -190,3 +190,21 @@ docker compose exec postgres psql -U bpa_user -d bpa_db -c "UPDATE audit_log SET
 docker compose exec postgres psql -U bpa_user -d bpa_db -c "DELETE FROM audit_log WHERE sequence = 1;"
 docker compose exec postgres psql -U bpa_user -d bpa_db -c "TRUNCATE TABLE audit_log;"
 ```
+
+## Security and Next Steps
+
+### Already in Place
+
+- **Expiring, single-use approval links:** Approval tokens are generated with `secrets.token_urlsafe(32)` and stored **only** as SHA-256 hashes (`approvals.token_hash`, unique constraint). Decision submission locks the row with `SELECT ... FOR UPDATE`, enforces `used_at` and `expires_at` (`409 Conflict` on reuse, `410 Gone` on expiry), never writes raw tokens or hashes to `audit_log`, and displays clear messages for used or expired links in the UI.
+- **Secrets kept in `.env`:** SMTP, IMAP, Google Sheets, and database credentials are loaded via `pydantic-settings` from `.env` (template in `.env.example`). `.gitignore` excludes `.env`, `.env.*` (keeping `.env.example`), `data/`, `secrets/`, `*credentials*.json`, `*service-account*.json`, `*service_account*.json`, `__pycache__/`, `*.pyc`, `node_modules/`, `build/`, `dist/`, virtualenvs, `.pytest_cache/`, and `celerybeat-schedule*`.
+- **Append-only hash-chained audit log:** Every workflow, rule, step, approval, retry, and failure event is chained with SHA-256 (`prev_hash` → `entry_hash`), serialized via PostgreSQL advisory lock, protected against `UPDATE`, `DELETE`, and `TRUNCATE` by database triggers (`0005_audit_log_immutability`), and verifiable end to end via `GET /audit-log/verify`.
+- **Idempotent database inserts:** The `receipts` table enforces `UNIQUE (receipt_id)` (`0007_receipts_unique_receipt_id`) and receipt workflows use `INSERT ... ON CONFLICT (receipt_id) DO NOTHING`, so replaying the same receipt never creates duplicate rows.
+
+### Planned Improvements
+
+- **Authentication and role-based access control (RBAC):** Add user login/JWT auth so only **managers** can approve/reject requests and only **admins** can create or edit workflows.
+- **Slack approvals:** Send interactive Approve/Reject buttons directly to Slack channels via the Slack API in addition to email links.
+- **Drag-and-drop workflow builder:** Visual node editor on top of the existing JSON workflow definition schema.
+- **OCR for receipt images:** Extract `vendor`, `date`, `subtotal`, `tax`, `total`, and line items automatically from uploaded PDF/image receipts before triggering rules.
+- **Cloud deployment:** Production Docker images, managed PostgreSQL/Redis, TLS termination, secret manager integration (e.g., AWS Secrets Manager / GCP Secret Manager), and non-default database credentials.
+- **Webhook rate limiting:** Per-IP / per-workflow rate limits and webhook signature verification (HMAC) on `POST /webhooks/{workflow_id}`.
