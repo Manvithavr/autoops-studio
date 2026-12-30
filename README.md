@@ -1,21 +1,39 @@
 # AutoOps Studio (BPA Platform)
 
-Business process automation platform built with **FastAPI**, **Celery**, **Redis**, **PostgreSQL**, and **React (Vite)**.
+**AutoOps Studio** is a business process automation (BPA) platform built with **FastAPI**, **Celery**, **Redis**, **PostgreSQL**, and **React (Vite)**. It ingests webhook or IMAP email events, evaluates JSON condition trees safely (no `eval()`), executes pluggable connector actions with exponential-backoff retries and dead-lettering, pauses cleanly for expiring single-use human approvals, and records every event in an append-only SHA-256 hash-chained audit log.
 
-## Features
+## Project Overview
 
-- **Workflow Engine:** JSON-defined workflows with versioned `(name, version)` storage, webhook triggers (`POST /webhooks/{workflow_id}`), and Celery background execution.
-- **Safe JSON Rule Engine:** Evaluates nested `all` / `any` / `not` condition trees and comparisons (`eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `in`, `not_in`, `contains`, `starts_with`, `ends_with`, `exists`) without `eval()` or `exec()`. Every rule evaluation is recorded in the audit log.
-- **Connector Framework:** Common `BaseConnector` interface with built-in actions for:
-  - **Database** (`database`) — Parameterized SQL via SQLAlchemy.
-  - **SMTP Email** (`smtp`) — Plain/HTML emails with TLS/SSL support.
-  - **Google Sheets** (`google_sheets`) — Read, append, and update rows via service account.
-- **Human Approval Steps:** Non-blocking `approval` steps pause the run (`waiting_approval`), free the Celery worker immediately, and email an expiring single-use link to a React Approve/Reject page (`/approvals/<token>`). Approving resumes from the next step; rejecting cancels the run. Concurrent clicks are guarded with `SELECT ... FOR UPDATE`.
-- **Retries & Dead Letters:** Exponential backoff retries for temporary network/SMTP/DB/HTTP errors without repeating steps that already succeeded. Permanent errors and exhausted retries are written to `dead_letters`.
-- **IMAP Email Trigger:** Polls an IMAP mailbox via Celery Beat (or `POST /triggers/imap/poll`) and deduplicates messages in PostgreSQL (`processed_emails`).
-- **Tamper-Evident Audit Log:** Append-only SHA-256 hash-chained `audit_log` protected by PostgreSQL `BEFORE UPDATE OR DELETE` and `BEFORE TRUNCATE` triggers, with `GET /audit-log/verify` reporting the exact broken entry.
-- **React Admin UI:** Clean admin pages for Workflows (JSON editor), Runs, Pending Approvals, Dead Letters, and Audit Log (with one-click hash-chain verification).
-- **CORD Receipt Loader:** Standalone script (`scripts/send_cord_receipts.py`) supporting CORD v1 (`valid_line`), CORD v2 (`gt_parse`/`ground_truth`), and Parquet formats.
+- **Workflow Engine:** Versioned JSON workflow definitions (`name`, `version`) stored in PostgreSQL, triggered via webhook (`POST /webhooks/{workflow_id}`) or IMAP email polling, and executed asynchronously by Celery workers.
+- **Safe JSON Rule Engine:** Evaluates nested `all` / `any` / `not` trees and comparisons (`eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `in`, `not_in`, `contains`, `starts_with`, `ends_with`, `exists`) with zero `eval()` / `exec()` usage. Every rule decision is audited.
+- **Connector Framework:** Common `BaseConnector` interface with:
+  - **Database (`database`)** — Parameterized SQL via SQLAlchemy with idempotent `ON CONFLICT (receipt_id) DO NOTHING` support.
+  - **SMTP Email (`smtp`)** — Plain/HTML emails with `STARTTLS` / `SMTP_SSL` support.
+  - **Google Sheets (`google_sheets`)** — Read, append, and update spreadsheet rows via a service account.
+- **Human Approval Steps:** Non-blocking `approval` steps pause the run (`waiting_approval`), release the Celery worker immediately, and email an expiring single-use link (`/approvals/<token>`). Decisions can be submitted from the emailed link or from the **Pending Approvals** UI with a manager/admin key.
+- **Retries & Dead Letters:** Exponential backoff for transient network/SMTP/DB/HTTP errors without repeating steps that already completed. Permanent errors and exhausted retries are moved to `dead_letters`.
+- **Tamper-Evident Audit Log:** Append-only SHA-256 hash chain (`prev_hash` → `entry_hash`) protected by PostgreSQL `BEFORE UPDATE OR DELETE` and `BEFORE TRUNCATE` triggers, verifiable end to end via `GET /audit-log/verify`.
+- **Minimal API-Key RBAC:** Two roles (`admin` and `manager`) configured via `.env` (`ADMIN_API_KEY` and `MANAGER_API_KEY`). The React sidebar keeps the key strictly in memory.
+- **Admin UI (React + Vite):** Clean sidebar layout featuring Dashboard, Workflows (recipe templates + JSON editor + **Run workflow** modal), Runs (step-by-step timeline + auto-refresh), Pending Approvals (direct Approve/Reject), Dead Letters, and Audit Log (one-click **Verify Hash Chain**).
+
+## Architecture Diagram
+
+```mermaid
+flowchart LR
+    UI["React Admin UI<br/>(AutoOps Studio :5173)"] -->|X-API-Key| API["FastAPI Backend (:8000)"]
+    WH["Webhook / Scripts<br/>(generate_sample_receipts.py / CORD)"] -->|POST /webhooks/:id| API
+    IMAP["IMAP Inbox"] -->|Celery Beat poll| BEAT["Celery Beat"]
+    BEAT --> REDIS[("Redis :6379<br/>Broker & Result Backend")]
+    API --> PG[("PostgreSQL :5432<br/>workflows, runs, step_runs,<br/>approvals, dead_letters,<br/>audit_log, processed_emails, receipts")]
+    API -->|enqueue task| REDIS
+    REDIS --> WORKER["Celery Worker"]
+    WORKER --> RULES["Safe Rule Engine<br/>(all / any / not)"]
+    RULES --> CONN["Connectors<br/>(Database, SMTP, Google Sheets)"]
+    WORKER --> PG
+    CONN -->|approval link email| SMTP["SMTP / Mailpit (:1025 / :8025)"]
+    SMTP -->|one-time /approvals/:token| UI
+    UI -->|GET /audit-log/verify| API
+```
 
 ## Project Structure
 
@@ -24,187 +42,190 @@ bpa-platform/
 ├── .env.example
 ├── .gitignore
 ├── docker-compose.yml
+├── README.md
+├── benchmarks/
+│   └── latest_results.json          # Saved 60-receipt benchmark output
+├── workflows/
+│   ├── cord_receipt_workflow.json   # CORD receipt routing definition
+│   └── sample_receipt_workflow.json # Synthetic receipt routing definition
 ├── scripts/
-│   └── send_cord_receipts.py
+│   ├── benchmark_receipts.py        # Measures success rate, latency & runs/min
+│   ├── generate_sample_receipts.py  # Generates N unique synthetic receipts
+│   └── send_cord_receipts.py        # Reads CORD v1/v2/Parquet receipts
 ├── backend/
 │   ├── Dockerfile
 │   ├── pytest.ini
 │   ├── requirements.txt
 │   ├── alembic.ini
-│   ├── alembic/versions/          # 0001 → 0005 migrations
+│   ├── alembic/versions/            # 0001 → 0007 migrations
 │   ├── app/
 │   │   ├── main.py
+│   │   ├── auth.py                  # Constant-time X-API-Key RBAC
 │   │   ├── config.py
 │   │   ├── db.py
 │   │   ├── celery_app.py
 │   │   ├── models/entities.py
 │   │   ├── schemas/entities.py
-│   │   ├── routers/               # workflows, webhooks, triggers, runs, approvals, dead_letters, audit
-│   │   ├── services/              # audit, rules, approvals, retries, imap_trigger
-│   │   ├── connectors/            # base, registry, database, smtp, google_sheets
-│   │   └── tasks/                 # workflow_tasks, imap_tasks
-│   └── tests/                     # 78 pytest unit tests
+│   │   ├── routers/                 # auth, workflows, webhooks, triggers, runs, approvals, dead_letters, audit
+│   │   ├── services/                # audit, rules, approvals, retries, imap_trigger
+│   │   ├── connectors/              # base, registry, database, smtp, google_sheets
+│   │   └── tasks/                   # workflow_tasks, imap_tasks
+│   └── tests/                       # 94 pytest unit + end-to-end tests
 └── frontend/
     ├── Dockerfile
     ├── package.json
     ├── vite.config.js
     └── src/
         ├── App.jsx
-        ├── ApprovalPage.jsx
-        ├── api.js
+        ├── ApprovalPage.jsx         # Standalone one-time emailed approval page
+        ├── api.js                   # In-memory X-API-Key client
+        ├── recipes.js               # Workflow recipe templates & payload builder
         ├── styles.css
-        ├── components/StatusBadge.jsx
-        └── pages/                 # Workflows, Runs, Approvals, DeadLetters, AuditLog
+        ├── components/              # CopyButton, StatusBadge
+        └── pages/                   # Dashboard, Workflows, Runs, Approvals, DeadLetters, AuditLog
 ```
 
-## Quick Start
+## Setup Instructions
 
-1. **Create `.env` from the template** (never commit `.env`):
+1. **Copy `.env.example` to `.env`** and set `ADMIN_API_KEY` and `MANAGER_API_KEY` (never commit `.env`):
    ```powershell
    Copy-Item .env.example .env
    ```
 
-2. **Start all services** (`postgres`, `redis`, `backend`, `celery_worker`, `celery_beat`, `frontend`):
+2. **Start all 6 services** (`postgres`, `redis`, `backend`, `celery_worker`, `celery_beat`, `frontend`):
    ```powershell
    docker compose up --build -d
    ```
 
-3. **Run database migrations:**
+3. **Run Alembic database migrations** (applies `0001` through `0007`):
    ```powershell
    docker compose exec backend alembic upgrade head
    ```
 
-4. **Optional local SMTP inbox (Mailpit) for testing approval emails:**
+4. **Optional local SMTP inbox (Mailpit) for approval emails:**
    ```powershell
    docker run -d --name mailpit --network bpa-platform_default -p 8025:8025 -p 1025:1025 axllent/mailpit
    ```
-   Set in `.env`, then run `docker compose up -d celery_worker`:
-   ```env
-   SMTP_HOST=mailpit
-   SMTP_PORT=1025
-   SMTP_USERNAME=
-   SMTP_PASSWORD=
-   SMTP_FROM_EMAIL=noreply@example.com
-   SMTP_USE_TLS=false
-   SMTP_USE_SSL=false
+   Set `SMTP_HOST=mailpit`, `SMTP_PORT=1025`, `SMTP_FROM_EMAIL=noreply@example.com`, `SMTP_USE_TLS=false`, `SMTP_USE_SSL=false` in `.env`, then restart `celery_worker`:
+   ```powershell
+   docker compose up -d celery_worker
    ```
 
-## URLs
+5. **Open AutoOps Studio:**
+   - Admin UI: `http://localhost:5173` (enter `ADMIN_API_KEY` or `MANAGER_API_KEY` in the sidebar **Access key** box and click **Unlock**)
+   - FastAPI Swagger docs: `http://localhost:8000/docs`
+   - Mailpit inbox (if started): `http://localhost:8025`
 
-| Service | URL |
+## `.env.example` Configuration Reference
+
+All secrets and environment-specific settings live in `.env` (gitignored); [.env.example](.env.example) documents placeholders only:
+
+| Variable(s) | Purpose |
 |---|---|
-| Workflows (Admin UI) | `http://localhost:5173/workflows` |
-| Runs | `http://localhost:5173/runs` |
-| Pending Approvals | `http://localhost:5173/approvals` |
-| Dead Letters | `http://localhost:5173/dead-letters` |
-| Audit Log | `http://localhost:5173/audit-log` |
-| One-time Approval Link | `http://localhost:5173/approvals/<token>` |
-| FastAPI Docs (Swagger) | `http://localhost:8000/docs` |
-| Health Check | `http://localhost:8000/health` |
-| Mailpit Inbox (if enabled) | `http://localhost:8025` |
+| `ADMIN_API_KEY` | Secret key for the **`admin`** role. Required (`401`/`403` otherwise) to create workflows (`POST /workflows`); also grants full read and approval access. |
+| `MANAGER_API_KEY` | Secret key for the **`manager`** role. Allows reading workflows, runs, approvals, dead letters, and audit logs, plus approving/rejecting from the Pending Approvals UI (`POST /approvals/id/{id}/decision`). Denied on `POST /workflows` (`403`). |
+| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_PORT` | Local PostgreSQL container credentials and exposed port (`5432`). Replace defaults outside local dev. |
+| `REDIS_PORT`, `REDIS_URL` | Redis broker/result backend port (`6379`) and connection URL for FastAPI/Celery. |
+| `DATABASE_URL` | SQLAlchemy connection string used by FastAPI, Celery, and Alembic. |
+| `CONNECTOR_DATABASE_URL` | Optional separate target DB for `database` workflow actions (defaults to `DATABASE_URL` when empty). |
+| `CORS_ORIGINS`, `BACKEND_PORT`, `FRONTEND_PORT`, `VITE_API_URL` | CORS allow-list, service ports (`8000` / `5173`), and frontend API base URL. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, `SMTP_USE_TLS`, `SMTP_USE_SSL`, `SMTP_TIMEOUT` | SMTP credentials used by `smtp` actions and `approval` step emails. |
+| `FRONTEND_URL`, `APPROVAL_TOKEN_TTL_MINUTES` | Base URL embedded in emailed approval links and default token expiry in minutes (`60`). |
+| `ACTION_MAX_RETRIES`, `ACTION_RETRY_BASE_DELAY_SECONDS`, `ACTION_RETRY_MAX_DELAY_SECONDS` | Exponential backoff retry limits (`3`, `2s`, `60s`) for temporary connector errors. |
+| `IMAP_HOST`, `IMAP_PORT`, `IMAP_USERNAME`, `IMAP_PASSWORD`, `IMAP_MAILBOX`, `IMAP_USE_SSL`, `IMAP_SEARCH_CRITERIA`, `IMAP_MARK_SEEN`, `IMAP_TIMEOUT`, `IMAP_POLL_INTERVAL_SECONDS` | Optional IMAP email trigger polling settings used by Celery Beat and `POST /triggers/imap/poll`. |
+| `GOOGLE_SERVICE_ACCOUNT_FILE`, `GOOGLE_SERVICE_ACCOUNT_JSON` | Optional Google Sheets credentials (place downloaded key JSON files inside gitignored `secrets/`). |
 
-## API Endpoints
+## API Summary
 
-- `GET /health` — PostgreSQL + Redis connectivity check.
-- `POST /workflows`, `GET /workflows` — Create and list workflows.
-- `POST /webhooks/{workflow_id}` — Create a `pending` run and enqueue it in Celery (`202 Accepted`).
-- `POST /triggers/imap/poll` — Manually poll the configured IMAP inbox once.
-- `GET /runs`, `GET /runs/{run_id}` — List runs and inspect step details.
-- `GET /approvals`, `GET /approvals/{token}`, `POST /approvals/{token}/decision` — List approvals and submit a one-time `approve` / `reject` decision.
-- `GET /dead-letters` — List dead-lettered jobs (`run_id`, `resolved` filters).
-- `GET /audit-log`, `GET /audit-log/verify` — Inspect hash-chained entries and verify integrity from sequence `1` to the latest entry.
+| Method & Path | Auth | Description |
+|---|---|---|
+| `GET /health` | Public | PostgreSQL + Redis health check. |
+| `GET /auth/me` | `manager` or `admin` | Returns the active role for the provided `X-API-Key`. |
+| `POST /workflows` | **`admin` only** | Create a versioned workflow definition (`201 Created`, `409` on duplicate `(name, version)`). |
+| `GET /workflows` | `manager` or `admin` | List workflows (`is_active`, `limit`, `offset`). |
+| `POST /webhooks/{workflow_id}` | Webhook | Create a `pending` run and enqueue it in Celery (`202 Accepted`). |
+| `POST /triggers/imap/poll` | Public | Manually poll the configured IMAP mailbox once (deduplicated via `processed_emails`). |
+| `GET /runs`, `GET /runs/{run_id}` | `manager` or `admin` | List runs (filter by `status`, `workflow_id`) and inspect ordered `step_runs`. |
+| `GET /approvals` | `manager` or `admin` | List approvals (`status`, `run_id` filters; never exposes `token_hash`). |
+| `POST /approvals/id/{approval_id}/decision` | `manager` or `admin` | Approve or reject from the Pending Approvals UI (optional comment). |
+| `GET /approvals/{token}`, `POST /approvals/{token}/decision` | Single-use token | Load and submit emailed approval links without requiring an API key (`409` reused, `410` expired). |
+| `GET /dead-letters` | `manager` or `admin` | List failed/exhausted jobs (`run_id`, `resolved` filters). |
+| `GET /audit-log` | `manager` or `admin` | List SHA-256 hash-chained audit entries (`entity_type`, `entity_id` filters). |
+| `GET /audit-log/verify` | `manager` or `admin` | Verify every entry from sequence `1` to the latest; reports exact `broken_at_sequence` and `broken_at_id` if tampered. |
 
-## Sample Workflow JSON
+## Data Used
 
-```json
-{
-  "rules": [
-    {
-      "name": "large_amount",
-      "condition": { "field": "total", "op": "gt", "value": 100000 }
-    }
-  ],
-  "steps": [
-    { "key": "validate_receipt", "type": "task" },
-    {
-      "key": "manager_approval",
-      "type": "approval",
-      "rule": "large_amount",
-      "config": {
-        "to": "manager@example.com",
-        "subject": "Approval needed: total {{total}} {{currency}}",
-        "body": "A receipt with total {{total}} {{currency}} requires your approval.",
-        "expires_minutes": 60
-      }
-    },
-    {
-      "key": "query_active_workflows",
-      "type": "database",
-      "config": {
-        "query": "SELECT name, version, is_active FROM workflows WHERE is_active = :active",
-        "params": { "active": true },
-        "max_rows": 10
-      }
-    }
-  ]
-}
-```
+The platform is tested with **synthetic receipts modeled on the CORD receipt format** (generated by [scripts/generate_sample_receipts.py](scripts/generate_sample_receipts.py)):
+- Each receipt carries `receipt_id` (unique per run via `SIM-<UTC_TIMESTAMP>-<HEX>-<SEQ>`), `source`, `vendor`, `date`, `currency` (`IDR`), `subtotal`, `tax` (10%), `total`, `item_count`, `items`, and `raw_json`.
+- Totals alternate between small (`<= 100000`, routed to `save_receipt_to_db` with `ON CONFLICT (receipt_id) DO NOTHING`) and large (`> 100000`, routed to `manager_approval`).
+- If you download the real CORD v1/v2/Parquet dataset locally into `data/` (gitignored), [scripts/send_cord_receipts.py](scripts/send_cord_receipts.py) parses `valid_line` / `gt_parse` / `ground_truth` into the same payload format.
 
-Trigger it with PowerShell:
+## Test Results
+
+### Automated Pytest Suite
 
 ```powershell
-Invoke-RestMethod -Method Post -Uri "http://localhost:8000/webhooks/<WORKFLOW_UUID>" -ContentType "application/json" -Body '{"total": 150000, "currency": "IDR"}' | ConvertTo-Json
+docker compose exec backend pytest -v
 ```
 
-## Google Sheets Setup
+Latest result: **`94 passed in 2.32s`** covering:
+- `test_e2e_workflow.py` — Full pipeline: webhook → rules → approval (approve & reject, single-use token `409`) → actions (SMTP + idempotent SQLite DB) → exponential backoff retries without repeating completed steps → dead-lettering on exhausted retries → hash-chain verification & tamper detection.
+- `test_auth.py` — `ADMIN_API_KEY` / `MANAGER_API_KEY` enforcement (`401`, `403`, `503`), route guards, and keyless emailed approval tokens.
+- `test_approvals.py` — Token hashing, expiry (`410`), single-use enforcement (`409`), and non-leakage in audit logs.
+- `test_audit_log.py` — Valid/empty chains, tampered fields/links, deleted entries, and PostgreSQL trigger checks.
+- `test_receipt_idempotency.py` — Duplicate insert returns `rowcount=1` then `0` with 1 row remaining, plus migration `0007`.
+- `test_rules.py`, `test_connectors.py`, `test_imap_and_sheets.py`, `test_retries.py` — Rule operators (no `eval()`), connectors, IMAP deduplication, and backoff classification.
 
-1. Create a project in Google Cloud Console and enable the **Google Sheets API**.
-2. Create a **Service Account** and download its JSON key file into `secrets/` (ignored by Git).
-3. Share the target Google Sheet with the service account's `client_email` as **Editor**.
-4. Set `GOOGLE_SERVICE_ACCOUNT_FILE` (or `GOOGLE_SERVICE_ACCOUNT_JSON`) in `.env` and restart `celery_worker`.
+### Live 60-Receipt Benchmark
 
-## CORD Receipt Script
+Saved in [benchmarks/latest_results.json](benchmarks/latest_results.json) (run against `sample-receipt-routing` with Mailpit SMTP enabled):
+
+| Metric | Result |
+|---|---|
+| Total receipts | `60` (`29` `completed` auto-saves, `31` `waiting_approval`) |
+| Enqueue errors / timeouts | `0` / `0` |
+| **Success rate** | **`100.0%`** |
+| Total batch elapsed | `3.42 s` |
+| **Average time per run** | **`1.50 s`** (min `0.26 s`, p95 `2.67 s`, max `2.87 s`) |
+| **Throughput** | **`1,054.12 runs/min`** |
+| Audit hash chain verified | **`true` (`1,232 / 1,232` entries intact)** |
+
+## Running Scripts & Benchmarks
 
 ```powershell
-# Preview extracted payloads
-python scripts/send_cord_receipts.py --data-dir data --limit 3 --dry-run
-
-# Send receipts to a workflow webhook
-python scripts/send_cord_receipts.py --data-dir data --workflow-id <WORKFLOW_UUID> --limit 5
-```
-
-## Running Tests
-
-```powershell
-# Backend unit tests (pytest)
+# 1. Run backend tests (unit + end-to-end)
 docker compose exec backend pytest -v
 
-# Frontend production build check
+# 2. Check frontend production build
 docker compose exec frontend npm run build
-```
 
-Verify PostgreSQL immutability triggers block mutations on `audit_log`:
+# 3. Preview or send N unique synthetic receipts
+python scripts/generate_sample_receipts.py -n 5 --dry-run
+python scripts/generate_sample_receipts.py -n 5 --workflow-id <WORKFLOW_UUID>
 
-```powershell
-docker compose exec postgres psql -U bpa_user -d bpa_db -c "UPDATE audit_log SET action = 'tampered' WHERE sequence = 1;"
-docker compose exec postgres psql -U bpa_user -d bpa_db -c "DELETE FROM audit_log WHERE sequence = 1;"
-docker compose exec postgres psql -U bpa_user -d bpa_db -c "TRUNCATE TABLE audit_log;"
+# 4. Run the 50-100 receipt benchmark and save JSON results
+python scripts/benchmark_receipts.py -n 60 --workflow-id <WORKFLOW_UUID> --output benchmarks/latest_results.json
+
+# 5. Send real CORD receipts (if placed in data/)
+python scripts/send_cord_receipts.py --data-dir data -n 5 --dry-run
+python scripts/send_cord_receipts.py --data-dir data --workflow-id <WORKFLOW_UUID> -n 5
 ```
 
 ## Security and Next Steps
 
 ### Already in Place
 
-- **Expiring, single-use approval links:** Approval tokens are generated with `secrets.token_urlsafe(32)` and stored **only** as SHA-256 hashes (`approvals.token_hash`, unique constraint). Decision submission locks the row with `SELECT ... FOR UPDATE`, enforces `used_at` and `expires_at` (`409 Conflict` on reuse, `410 Gone` on expiry), never writes raw tokens or hashes to `audit_log`, and displays clear messages for used or expired links in the UI.
-- **Secrets kept in `.env`:** SMTP, IMAP, Google Sheets, and database credentials are loaded via `pydantic-settings` from `.env` (template in `.env.example`). `.gitignore` excludes `.env`, `.env.*` (keeping `.env.example`), `data/`, `secrets/`, `*credentials*.json`, `*service-account*.json`, `*service_account*.json`, `__pycache__/`, `*.pyc`, `node_modules/`, `build/`, `dist/`, virtualenvs, `.pytest_cache/`, and `celerybeat-schedule*`.
-- **Append-only hash-chained audit log:** Every workflow, rule, step, approval, retry, and failure event is chained with SHA-256 (`prev_hash` → `entry_hash`), serialized via PostgreSQL advisory lock, protected against `UPDATE`, `DELETE`, and `TRUNCATE` by database triggers (`0005_audit_log_immutability`), and verifiable end to end via `GET /audit-log/verify`.
-- **Idempotent database inserts:** The `receipts` table enforces `UNIQUE (receipt_id)` (`0007_receipts_unique_receipt_id`) and receipt workflows use `INSERT ... ON CONFLICT (receipt_id) DO NOTHING`, so replaying the same receipt never creates duplicate rows.
+- **Minimal API-key RBAC:** Constant-time (`secrets.compare_digest`) `X-API-Key` validation for `admin` (can create workflows) and `manager` (can approve/reject and read operational pages). Keys live in `.env` and are stored strictly in memory in the React UI.
+- **Expiring, single-use approval links:** Tokens are generated with `secrets.token_urlsafe(32)` and stored **only** as SHA-256 hashes (`approvals.token_hash`). Decisions lock the row with `SELECT ... FOR UPDATE`, enforce `used_at` and `expires_at` (`409 Conflict` on reuse, `410 Gone` on expiry), never write tokens or hashes to `audit_log`, and show clear used/expired messages in the UI.
+- **Secrets kept in `.env`:** All DB, SMTP, IMAP, Google Sheets, and API-key values are loaded from `.env` via `pydantic-settings`. `.gitignore` excludes `.env`, `.env.*` (keeping `.env.example`), `data/`, `secrets/`, `*credentials*.json`, `*service-account*.json`, `*service_account*.json`, `__pycache__/`, `*.pyc`, `node_modules/`, `build/`, `dist/`, virtualenvs, `.pytest_cache/`, and `celerybeat-schedule*`.
+- **Append-only hash-chained audit log:** SHA-256 chain serialized with PostgreSQL advisory lock, protected against `UPDATE`, `DELETE`, and `TRUNCATE` by database triggers (`0005_audit_log_immutability`), and verifiable end to end via `GET /audit-log/verify`.
+- **Idempotent database inserts:** `receipts` enforces `UNIQUE (receipt_id)` (`0007_receipts_unique_receipt_id`) and receipt workflows use `INSERT ... ON CONFLICT (receipt_id) DO NOTHING`.
 
 ### Planned Improvements
 
-- **Authentication and role-based access control (RBAC):** Add user login/JWT auth so only **managers** can approve/reject requests and only **admins** can create or edit workflows.
-- **Slack approvals:** Send interactive Approve/Reject buttons directly to Slack channels via the Slack API in addition to email links.
-- **Drag-and-drop workflow builder:** Visual node editor on top of the existing JSON workflow definition schema.
-- **OCR for receipt images:** Extract `vendor`, `date`, `subtotal`, `tax`, `total`, and line items automatically from uploaded PDF/image receipts before triggering rules.
-- **Cloud deployment:** Production Docker images, managed PostgreSQL/Redis, TLS termination, secret manager integration (e.g., AWS Secrets Manager / GCP Secret Manager), and non-default database credentials.
-- **Webhook rate limiting:** Per-IP / per-workflow rate limits and webhook signature verification (HMAC) on `POST /webhooks/{workflow_id}`.
+- **Full user authentication & RBAC:** Replace shared API keys with user accounts/SSO (JWT/OAuth2) and per-user audit attribution (only managers can approve, only admins can edit workflows).
+- **Slack approvals:** Send interactive Approve/Reject buttons directly to Slack channels in addition to email links.
+- **Drag-and-drop workflow builder:** Visual node editor generating the existing JSON workflow definition schema.
+- **OCR for receipt images:** Extract structured fields directly from uploaded PDF/image receipts before rule evaluation.
+- **Cloud deployment:** Production Docker images, managed PostgreSQL/Redis, TLS termination, secret manager integration, and rotated non-default database credentials.
+- **Webhook rate limiting & signing:** Per-IP / per-workflow rate limits and HMAC signature verification on `POST /webhooks/{workflow_id}`.
